@@ -631,7 +631,25 @@ function gerar(){
     if(domsSun.length){
       const primeiroDom=domsSun[0], domAnteriorIso=diaMenos(primeiroDom.iso,7);
       ordDomingo.forEach(c=>{
-        if(E[c.id][primeiroDom.iso].s==='T'&&trabalhouHistorico(c.id,domAnteriorIso)) E[c.id][primeiroDom.iso].s='F';
+        if(E[c.id][primeiroDom.iso].s==='T'&&trabalhouHistorico(c.id,domAnteriorIso)){
+          E[c.id][primeiroDom.iso].s='F';
+          // Esse ajuste histórico não sabia da regra de gerente/VR (achado testando a
+          // Tropico, 27/11): podia virar T→F bem no par que já tinha sido equilibrado pra
+          // nunca coincidir, deixando as duas de folga no 1º domingo do mês. Se isso
+          // acontecer, tenta botar o parceiro do par pra trabalhar no lugar — só se isso não
+          // estourar a mesma regra de "2 domingos seguidos" pra ele.
+          const segundoDom=domsSun[1];
+          paresDevemDiferir.forEach(([a,b])=>{
+            const parceiro=a===c.id?b:(b===c.id?(a):null);
+            if(!parceiro) return;
+            // Não pode criar "2 domingos seguidos" pro parceiro em nenhuma direção: nem com o
+            // domingo equivalente do mês anterior (já checava), nem com o domingo seguinte
+            // deste mês (faltava — achado testando a Tropico: o swap current tinha colocado a
+            // gerente pra trabalhar justo numa semana em que ela já ia trabalhar a seguinte).
+            const seguroPraFrente=!(segundoDom&&trabalha(E[parceiro][segundoDom.iso]));
+            if(ehFolga(E[parceiro][primeiroDom.iso])&&!trabalhouHistorico(parceiro,domAnteriorIso)&&seguroPraFrente) E[parceiro][primeiroDom.iso].s='T';
+          });
+        }
       });
     }
     // Domingo raro (25/11, Decolores): pessoa marcada como domingoRaro trabalha quase todo
