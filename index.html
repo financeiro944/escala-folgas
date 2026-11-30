@@ -996,7 +996,7 @@ function render(){
   $('#mes').value=state.mes;
   $('#loja').innerHTML=state.lojas.map(l=>`<option value="${l.id}"${l.id===ui.loja?' selected':''}>${esc(l.nome)}</option>`).join('');
   document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===ui.tab));
-  $('#loja').parentElement.style.display=(ui.tab==='escala'||ui.tab==='banco')?'':'none';
+  $('#loja').parentElement.style.display=(ui.tab==='escala'||ui.tab==='banco'||ui.tab==='equipes')?'':'none';
   const v=validar();
   main.innerHTML=(state.dirty&&state.escalas[state.mes]?`<div class="banner no-print"><span>Equipes, cobertura, saldos ou feriados mudaram depois da última geração.</span><button class="btn" data-act="gerar">Gerar escala novamente</button></div>`:'')
     +({escala:viewEscala,equipes:viewEquipes,banco:viewBanco,regras:viewRegras}[ui.tab])(v);
@@ -1101,7 +1101,12 @@ const PAPEIS=[['_total','Total (sem separar por função)'],['vendedor','Vendedo
 const JANELAS=[['geral','Loja toda (os 2 turnos)'],['turno1','Só turno 1'],['turno2','Só turno 2']];
 function viewEquipes(){
   let h='';
-  for(const loja of state.lojas){
+  // Seletor de loja (27/11): antes mostrava todas as lojas empilhadas na mesma página — com
+  // 12+ lojas virou uma rolagem enorme pra achar uma. Agora usa o mesmo seletor "#loja" das
+  // abas Escala/Banco de horas e mostra só a loja escolhida.
+  const lojaAtual=state.lojas.find(l=>l.id===ui.loja)||state.lojas[0];
+  if(!lojaAtual) return '<div class="empty"><h2>Nenhuma loja cadastrada ainda</h2></div>';
+  for(const loja of [lojaAtual]){
     const cs=state.colabs.filter(c=>c.loja===loja.id).sort((a,b)=>a.turno-b.turno||a.nome.localeCompare(b.nome));
     const grupoCob=(chave,titulo)=>{
       const regras=loja.cob[chave]||(loja.cob[chave]=[]);
