@@ -458,8 +458,20 @@ function sequencia(row,dias,i){
   let a=0,achou=false; for(let j=i+1;j<dias.length;j++){ if(ehFolga(row[dias[j].iso])){achou=true;break;} a++; if(a>13) break; }
   return {b,a:achou?a:0,achou};
 }
-function pontuar(E,dias,loja,cs,c,d){
+function pontuar(E,dias,loja,cs,c,d,paresDevemDiferir){
   let sc=0;
+  // Pares que não podem coincidir de folga (gerente+VR, ou VR+VR quando são 2+) — até aqui
+  // essa regra só protegia o domingo (revezamento quinzenal); a folga normal de segunda a
+  // quinta de cada um era decidida sozinha, sem olhar pro parceiro. Achado testando a Cores
+  // de Ipanema (2 VRs, sem gerente): as duas empatavam e acabavam escolhendo o mesmo dia da
+  // semana pra folgar, sem violar nenhuma regra de cobertura — nada as impedia. Agora penaliza
+  // bem mais que uma cobertura quebrada (mais importante que isso: a loja fica sem ninguém
+  // "responsável" nesse dia), mas sem ser absoluto — ainda cede pra regra de folga semanal
+  // obrigatória (CLT) se não houver alternativa na semana.
+  if(paresDevemDiferir) paresDevemDiferir.forEach(([a,b])=>{
+    const parceiro=a===c.id?b:(b===c.id?a:null);
+    if(parceiro&&ehFolga(E[parceiro][d.iso])) sc+=1500;
+  });
   // Conta QUANTAS regras a folga desse dia quebraria (27/11), não só se quebra alguma —
   // antes era um +1000 fixo (sim/não), então um dia que quebra 2 regras ao mesmo tempo (ex.:
   // a pessoa é a única do papel dela E também é a VR que cobriria a gerente ausente) pontuava
@@ -703,7 +715,20 @@ function gerar(){
         const anteriorIso=diaAnterior(dia0.iso);
         const infoAnt=infoFeriado(anteriorIso);
         const gatilhoAnterior=parseISO(anteriorIso).getUTCDay()===0||(infoAnt&&!infoAnt.fechado);
-        if(gatilhoAnterior) cs.forEach(c=>{ if(E[c.id][dia0.iso].s==='T'&&trabalhouHistorico(c.id,anteriorIso)){ E[c.id][dia0.iso].s='F'; protegidas.add(c.id+'|'+dia0.iso); } });
+        if(gatilhoAnterior) cs.forEach(c=>{
+          if(E[c.id][dia0.iso].s==='T'&&trabalhouHistorico(c.id,anteriorIso)){
+            E[c.id][dia0.iso].s='F'; protegidas.add(c.id+'|'+dia0.iso);
+            // Mesma correção da seção de domingo acima (27/11, achado agora na Cores de
+            // Ipanema): esse ajuste de virada de mês também não sabia da regra de gerente/VR
+            // — tenta botar o parceiro do par pra trabalhar no lugar, só se isso não estourar
+            // a mesma regra de "folga obrigatória no dia seguinte" pra ele (ele teria o mesmo
+            // problema se também tivesse trabalhado o dia-gatilho anterior).
+            paresDevemDiferir.forEach(([a,b])=>{
+              const parceiro=a===c.id?b:(b===c.id?a:null);
+              if(parceiro&&ehFolga(E[parceiro][dia0.iso])&&!trabalhouHistorico(parceiro,anteriorIso)) E[parceiro][dia0.iso].s='T';
+            });
+          }
+        });
       }
     }
     for(const sem of semanas(dias)){
@@ -727,7 +752,7 @@ function gerar(){
         let faltam=alvo-jaTem;
         for(let n=0;n<faltam;n++){
           let best=null,bs=Infinity;
-          for(const d of sem.dias){ if(proibidaFolga(d)||E[c.id][d.iso].s!=='T') continue; const sc=pontuar(E,dias,loja,cs,c,d); if(sc<bs){bs=sc;best=d;} }
+          for(const d of sem.dias){ if(proibidaFolga(d)||E[c.id][d.iso].s!=='T') continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
           // na semana incompleta a folga é um extra, não obrigação legal: não vale a pena
           // furar a cobertura mínima só para aliviar uma sequência (por isso só na cheia).
           if(best&&(completa||!quebraCobertura(loja,E,cs,best,c))) E[c.id][best.iso].s='F';
@@ -754,7 +779,12 @@ function gerar(){
               if(d2.iso===d.iso||proibidaFolga(d2)) continue;
               if(E[pessoa.id][d2.iso].s!=='T') continue;
               if(quebraCobertura(loja,E,cs,d2,pessoa)) continue;
-              const sc=pontuar(E,dias,loja,cs,pessoa,d2);
+              // Não pode trocar a folga de alguém pra um dia em que o parceiro do par
+              // (gerente/VR) já está de folga (27/11, achado na Cores de Ipanema): essa troca
+              // só olhava pra cobertura normal, então podia "resolver" um buraco de cobertura
+              // criando uma coincidência de folga que a gente queria evitar.
+              if(paresDevemDiferir.some(([a,b])=>{ const parceiro=a===pessoa.id?b:(b===pessoa.id?a:null); return parceiro&&ehFolga(E[parceiro][d2.iso]); })) continue;
+              const sc=pontuar(E,dias,loja,cs,pessoa,d2,paresDevemDiferir);
               if(sc<bs){bs=sc;melhor=d2;}
             }
             // se não achar outro dia na mesma semana, deixa como está — fica sinalizado pela
@@ -797,7 +827,7 @@ function gerar(){
       for(let n=0;n<full;n++){
         let best=null,bs=Infinity;
         for(const d of uteis){ if(E[c.id][d.iso].s!=='T') continue;
-          let sc=pontuar(E,dias,loja,cs,c,d);
+          let sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir);
           if(dias.some(x=>x.wk===d.wk&&E[c.id][x.iso].s==='C')) sc+=40;
           if(sc<bs){bs=sc;best=d;} }
         if(!best) break; E[c.id][best.iso].s='C';
