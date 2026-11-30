@@ -597,6 +597,11 @@ function gerar(){
     } else if(gerenteDaLoja){
       vrsDaLoja.forEach(vr=>paresDevemDiferir.push([gerenteDaLoja.id,vr.id]));
     }
+    // Pares de revezamento manuais (27/11, Cores de Copa: Bruna e Thayna, as 2 caixas do turno
+    // 2 — às vezes uma delas vem cobrir a Jennifer, única caixa do turno 1, então precisam
+    // nunca folgar no mesmo dia pra sempre sobrar uma disponível). Generaliza o mesmo mecanismo
+    // de gerente/VR pra qualquer par que o Stênio queira — não precisa ser VR nem gerente.
+    (loja.paresRevezamento||[]).forEach(([a,b])=>{ if(cs.some(c=>c.id===a)&&cs.some(c=>c.id===b)) paresDevemDiferir.push([a,b]); });
     const travados=new Set();
     paresDevemDiferir.forEach(([a,b])=>{
       if(fase[a]!==fase[b]){ travados.add(a); travados.add(b); return; }
