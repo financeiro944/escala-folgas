@@ -423,7 +423,7 @@ function aplicarPisoVendedor(regras){
 }
 // Em feriado fechado (Natal, Dia do Comerciário — 23/11) a loja não abre: nenhuma regra de
 // cobertura se aplica (não faz sentido cobrar mínimo de um dia que ninguém trabalha).
-function regrasDoDia(loja,d){ if(d.ferFechado) return []; return aplicarPisoVendedor(especial(d)?(loja.cob.domingo||[]):(d.dow===6?(loja.cob.sabado||[]):(loja.cob.semana||[]))); }
+function regrasDoDia(loja,d){ if(d.ferFechado) return []; if(loja.domingoFechado&&d.dow===0) return []; return aplicarPisoVendedor(especial(d)?(loja.cob.domingo||[]):(d.dow===6?(loja.cob.sabado||[]):(loja.cob.semana||[]))); }
 function janelaIncluiTurno(janela,turno){ return janela==='geral'||(janela==='turno1'&&turno===1)||(janela==='turno2'&&turno===2); }
 function papelBate(papelRegra,papel){ return papelRegra==='_total'||papelRegra===papel; }
 // VR (24/11): colaborador(a) do caixa marcado como responsável pela loja quando a gerente não
@@ -529,9 +529,17 @@ function gerar(){
   for(const loja of state.lojas){
     const cs=state.colabs.filter(c=>c.loja===loja.id);
     const ord=[...cs].sort((a,b)=>a.turno-b.turno||a.id.localeCompare(b.id));
+    // Loja fechada aos domingos (27/11, Cores do Saara — primeira loja sem domingo de
+    // verdade): ninguém trabalha em nenhum domingo do mês, sem revezamento nem cobertura
+    // mínima nesse dia — vira folga automática pra todo mundo, igual feriado fechado (conta
+    // como 1 das 2 folgas semanais, mesma lógica de quem tem folgaFimDeSemana). Precisa ser
+    // feito ANTES do resto (fase, pares etc.) pra essas folgas já contarem na distribuição
+    // semanal normal.
+    if(loja.domingoFechado) dias.forEach(d=>{ if(d.dow===0) cs.forEach(c=>{ if(E[c.id][d.iso].s==='T') E[c.id][d.iso].s='F'; }); });
     // Domingo raro e sem fim de semana ficam fora do revezamento padrão de domingo (tratados à
-    // parte, cada um do seu jeito — ver blocos próprios abaixo).
-    const ordDomingo=ord.filter(c=>!c.folgaFimDeSemana&&!c.domingoRaro);
+    // parte, cada um do seu jeito — ver blocos próprios abaixo). Loja fechada aos domingos
+    // também fica fora — já foi tratada acima, não tem revezamento nenhum pra fazer.
+    const ordDomingo=loja.domingoFechado?[]:ord.filter(c=>!c.folgaFimDeSemana&&!c.domingoRaro);
     // VR (24/11, generalizado 25/11 pra aceitar mais de uma por loja — caso da Sol de Copa,
     // que tem 2 VRs, Dominique e Rosa): pessoa(s) marcada(s) como responsável pela loja quando
     // a gerente não está.
