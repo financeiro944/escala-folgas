@@ -460,7 +460,16 @@ function sequencia(row,dias,i){
 }
 function pontuar(E,dias,loja,cs,c,d){
   let sc=0;
-  if(quebraCobertura(loja,E,cs,d,c)) sc+=1000;
+  // Conta QUANTAS regras a folga desse dia quebraria (27/11), não só se quebra alguma —
+  // antes era um +1000 fixo (sim/não), então um dia que quebra 2 regras ao mesmo tempo (ex.:
+  // a pessoa é a única do papel dela E também é a VR que cobriria a gerente ausente) pontuava
+  // igual a um dia que só quebra 1 — o gerador não enxergava que um dos dois é bem pior.
+  // Achado testando a Tropico: a VR (única caixa do turno 1, portanto quebra cobertura em
+  // QUALQUER dia que escolher) empatava entre vários dias da semana, e o desempate (primeiro
+  // dia na ordem) acabou caindo bem no dia em que a gerente também estava ausente (folga
+  // obrigatória pós-domingo) — loja sem ninguém cobrindo a gerência, mesmo isso sendo evitável
+  // escolhendo outro dia da mesma semana que só quebrava a cobertura da própria função dela.
+  sc+=regrasQueContam(loja,d,c).filter(regra=>(contarRegra(E,cs,d,regra)-1)<regra.min).length*1000;
   sc+=cs.filter(o=>o.id!==c.id&&turnoDoDia(o,d)===turnoDoDia(c,d)&&(E[o.id][d.iso].s==='F'||E[o.id][d.iso].s==='C')).length*10;
   // Folga de segunda a quinta (24/11, substitui a preferência seg-qua de antes): sexta e
   // sábado agora são proibidos pra folga normal (turno sempre completo nesses dois dias,
