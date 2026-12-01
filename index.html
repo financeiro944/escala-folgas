@@ -1130,14 +1130,15 @@ function viewEquipes(){
     };
     h+=`<section class="store"><div class="store-head"><h2>${esc(loja.nome)}</h2></div>
     <div class="cov-grupos">${grupoCob('semana','Segunda a sexta')}${grupoCob('sabado','Sábado')}${grupoCob('domingo','Domingo e feriado')}</div>
-    <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>VR</th><th>Turno</th><th>Sexo</th><th>Loja</th><th>Férias no período</th></tr></thead><tbody>`;
+    <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>VR</th><th>Turno</th><th>Sexo</th><th>Loja</th><th>Férias no período</th><th></th></tr></thead><tbody>`;
     for(const c of cs){
       h+=`<tr><td><b>${esc(c.nome)}</b></td><td>${esc(c.funcao)}</td>
       <td><button class="btn${c.vr?' primary':''}" data-act="vr" data-c="${c.id}" title="Responsável pela loja quando a gerente não está — nunca folga no mesmo dia que ela">${c.vr?'VR ✓':'Marcar VR'}</button></td>
       <td><span class="seg"><button class="b1" aria-pressed="${c.turno===1}" data-act="turno" data-c="${c.id}" data-t="1">Turno 1</button><button class="b2" aria-pressed="${c.turno===2}" data-act="turno" data-c="${c.id}" data-t="2">Turno 2</button></span></td>
       <td><span class="seg"><button class="bf" aria-pressed="${c.sexo==='F'}" data-act="sexo" data-c="${c.id}" data-s="F">F</button><button class="bf" aria-pressed="${c.sexo==='M'}" data-act="sexo" data-c="${c.id}" data-s="M">M</button></span></td>
       <td><select data-act="moveloja" data-c="${c.id}">${state.lojas.map(l=>`<option value="${l.id}"${l.id===c.loja?' selected':''}>${esc(l.nome)}</option>`).join('')}</select></td>
-      <td class="muted">${(c.ferias||[]).length?c.ferias.map(([a,b])=>fmtD(a)+' a '+fmtD(b)).join(', '):'—'}</td></tr>`;
+      <td class="muted">${(c.ferias||[]).length?c.ferias.map(([a,b])=>fmtD(a)+' a '+fmtD(b)).join(', '):'—'}</td>
+      <td><button class="btn" data-act="removerColab" data-c="${c.id}" title="Remover colaborador(a) — pra quem saiu da empresa">Remover</button></td></tr>`;
     }
     h+='</tbody></table></div>';
     h+=`<div class="pontomais-novidades" style="margin-top:10px">
@@ -1302,6 +1303,14 @@ document.addEventListener('click',e=>{
     markDirty(); return;
   }
   if(a==='reset'){ if(confirm('Apagar TODOS os dados desta conta (lojas, colaboradores, escalas, feriados)? Não dá pra desfazer.')){ state=defaultState(); ui.loja=null; save(); render(); } return; }
+  if(a==='removerColab'){
+    const alvo=state.colabs.find(c=>c.id===el.dataset.c);
+    if(alvo&&confirm(`Remover ${alvo.nome} da equipe? Isso não apaga a escala já gerada com ela, só tira da equipe atual — não dá pra desfazer o cadastro, mas dá pra adicionar de novo depois se precisar.`)){
+      state.colabs=state.colabs.filter(c=>c.id!==alvo.id);
+      markDirty();
+    }
+    return;
+  }
   if(a==='buscarPontomais'){ const loja=state.lojas.find(l=>l.id===el.dataset.l); if(loja) buscarNovidadesPontomais(loja); return; }
   if(a==='addPontomais'){ const lojaId=el.dataset.l, i=+el.dataset.i; const lista=ui.novidades[lojaId]; const pessoa=Array.isArray(lista)?lista[i]:null; if(pessoa) adicionarColabPontomais(lojaId,pessoa); return; }
   if(a==='addManual'){ adicionarColabManual(el.dataset.l); return; }
