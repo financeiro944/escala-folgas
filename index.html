@@ -233,7 +233,8 @@ table.list{ width:100%; border-collapse:collapse; min-width:640px; }
     <div class="controls">
       <label class="field">Mês<input type="month" id="mes"></label>
       <label class="field">Loja<select id="loja"></select></label>
-      <button class="btn primary" id="gerar">Gerar escala</button>
+      <button class="btn primary" id="gerar">Gerar escala (com testes ?)</button>
+      <button class="btn" id="gerarSem">Gerar escala (sem testes ?)</button>
       <button class="btn ghost" id="imprimir">Imprimir</button>
       <button class="btn ghost" id="sair">Sair</button>
     </div>
@@ -545,7 +546,19 @@ function pontuar(E,dias,loja,cs,c,d,paresDevemDiferir){
   if(!achou&&b<4) sc+=(4-b)*8;
   return sc;
 }
-function gerar(){
+// Colaboradores de teste (nome "?") — ids contêm _teste_. Dois botões de gerar: com e sem eles;
+// o modo usado fica em state.semTeste[mes] pra tela esconder quem ficou de fora.
+const ehTeste=c=>String(c.id).includes('_teste_');
+const escondido=c=>ehTeste(c)&&!!(state.semTeste&&state.semTeste[state.mes]);
+const colabsDaLoja=lojaId=>state.colabs.filter(c=>c.loja===lojaId&&!escondido(c));
+let modoSemTeste=false;
+function gerar(semTeste){
+  modoSemTeste=!!semTeste;
+  if(!semTeste) return gerarCore();
+  const todos=state.colabs; state.colabs=todos.filter(c=>!ehTeste(c));
+  try{ return gerarCore(); } finally{ state.colabs=todos; }
+}
+function gerarCore(){
   const dias=diasDoMes(state.mes); const E={};
   for(const c of state.colabs){ E[c.id]={}; for(const d of dias) E[c.id][d.iso]={s:emFerias(c,d.iso)?'V':'T',p:0}; }
   // Sem fim de semana (25/11, Decolores): quem nunca trabalha sábado/domingo por contrato (ex.:
@@ -888,7 +901,8 @@ function gerar(){
       }
     }
   }
-  state.escalas[state.mes]=E; state.dirty=false; save();
+  state.escalas[state.mes]=E; state.dirty=false;
+  state.semTeste=state.semTeste||{}; state.semTeste[state.mes]=modoSemTeste; save();
 }
 
 /* validação */
@@ -897,7 +911,7 @@ function validar(){
   const r={cob:{},cel:{},lista:{},colab:{}};
   if(!E) return r;
   for(const loja of state.lojas){
-    const cs=state.colabs.filter(c=>c.loja===loja.id); const L=r.lista[loja.id]=[];
+    const cs=colabsDaLoja(loja.id); const L=r.lista[loja.id]=[];
     cs.forEach(c=>{ if(!E[c.id]){ E[c.id]={}; } dias.forEach(d=>{ if(!E[c.id][d.iso]) E[c.id][d.iso]={s:emFerias(c,d.iso)?'V':'T',p:0}; }); });
     for(const d of dias){
       regrasDoDia(loja,d).forEach(regra=>{
@@ -1011,7 +1025,7 @@ function viewEscala(v){
   const E=state.escalas[state.mes]; const [y,m]=state.mes.split('-').map(Number);
   if(!E) return `<div class="empty"><h2>Nenhuma escala para ${MESES[m-1]} de ${y}</h2><p>A escala é gerada a partir das equipes, da cobertura mínima, das regras de domingo, das férias e do banco de horas do mês anterior. Depois você ajusta qualquer dia clicando nele.</p><button class="btn primary" data-act="gerar">Gerar escala de ${MESES[m-1]}</button></div>`;
   const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasDoMes(state.mes);
-  const cs=state.colabs.filter(c=>c.loja===loja.id);
+  const cs=colabsDaLoja(loja.id);
   const L=v.lista[loja.id]||[];
   const nCob=L.filter(x=>x.k==='cob').length, nReg=L.filter(x=>x.k==='reg').length, nSeq=L.filter(x=>x.k==='seq').length;
   const totF=cs.reduce((s,c)=>s+dias.filter(d=>E[c.id][d.iso].s==='C').length,0);
@@ -1181,7 +1195,7 @@ function viewBanco(v){
   const loja=state.lojas.find(l=>l.id===ui.loja);
   if(!loja) return `<div class="empty"><h2>Nenhuma loja cadastrada ainda</h2><p>Cadastre uma loja e uma equipe na aba "Equipes e cobertura" primeiro.</p></div>`;
   const E=state.escalas[state.mes]; const dias=diasDoMes(state.mes);
-  const cs=state.colabs.filter(c=>c.loja===loja.id).sort((a,b)=>a.turno-b.turno||a.nome.localeCompare(b.nome));
+  const cs=colabsDaLoja(loja.id).sort((a,b)=>a.turno-b.turno||a.nome.localeCompare(b.nome));
   const [y,m]=state.mes.split('-').map(Number); const ant=MESES[(m+10)%12];
   const tzSemana=turnosDaLoja(loja).semana;
   let h=`<section class="sec" style="max-width:none"><h2>${esc(loja.nome)}: compensação em ${MESES[m-1]} do saldo de ${ant}</h2>
@@ -1281,7 +1295,7 @@ document.addEventListener('click',e=>{
   const a=el.dataset.act;
   if(a==='cell'){ e.stopPropagation(); openPop(el); return; }
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
-  if(a==='gerar'){ doGerar(); return; }
+  if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes])); return; }
   if(a==='exportarExcel'){ exportarExcel(); return; }
   if(a==='turno'){ state.colabs.find(c=>c.id===el.dataset.c).turno=+el.dataset.t; markDirty(); return; }
   if(a==='sexo'){ state.colabs.find(c=>c.id===el.dataset.c).sexo=el.dataset.s; markDirty(); return; }
@@ -1333,12 +1347,13 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape') closePop(); });
 window.addEventListener('resize',closePop);
 $('#mes').addEventListener('change',e=>{ if(e.target.value){ state.mes=e.target.value; save(); closePop(); render(); } });
 $('#loja').addEventListener('change',e=>{ ui.loja=e.target.value; render(); });
-$('#gerar').addEventListener('click',doGerar);
+$('#gerar').addEventListener('click',()=>doGerar(false));
+$('#gerarSem').addEventListener('click',()=>doGerar(true));
 $('#imprimir').addEventListener('click',()=>{ try{ window.print(); }catch(err){} });
 function markDirty(){ state.dirty=true; save(); render(); }
-function doGerar(){
+function doGerar(semTeste){
   if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
-  gerar(); ui.tab='escala'; render();
+  gerar(semTeste===true); ui.tab='escala'; render();
 }
 // Exportar Excel (25/11): gera um arquivo .xls (HTML com marcação do Excel), não um .xlsx de
 // verdade — decisão do Stênio pra não precisar carregar nenhuma biblioteca externa (o app
@@ -1348,7 +1363,7 @@ function doGerar(){
 function exportarExcel(){
   const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasDoMes(state.mes);
   const E=state.escalas[state.mes]; if(!E) return;
-  const cs=state.colabs.filter(c=>c.loja===loja.id);
+  const cs=colabsDaLoja(loja.id);
   const [y,m]=state.mes.split('-').map(Number);
   const COR={T:{bg:'#dcf1e4',fg:'#257446'},F:{bg:'#c8102e',fg:'#ffffff'},C:{bg:'#fbeed6',fg:'#a8650a'},P:{bg:'#fbeed6',fg:'#a8650a'},V:{bg:'#e4e8eb',fg:'#7b858d'}};
   const SUN='#f6eef0', CINZA='#eaeef0', LINHA='#d5dbdf', MUTED='#5d6973', VERDE='#257446', AZUL='#1d6fb8';
