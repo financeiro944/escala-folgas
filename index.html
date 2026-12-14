@@ -62,6 +62,9 @@ button{ cursor:pointer; }
 .btn.ghost{ background:transparent; }
 
 /* abas */
+/* usuário só de visualização (14/12): só filtros de mês e loja, Imprimir e Sair */
+body.leitor #gerar,body.leitor #gerarSem,body.leitor .tabs,body.leitor .banner,body.leitor [data-act="exportarExcel"]{ display:none !important; }
+body.leitor .grid button[data-act="cell"]{ cursor:default; pointer-events:none; }
 .tabs{ display:flex; gap:4px; margin:18px 0 0; overflow-x:auto; }
 .tab{ border:none; background:none; padding:10px 14px; font-weight:600; color:var(--muted); border-bottom:3px solid transparent; white-space:nowrap; }
 .tab[aria-selected="true"]{ color:var(--ink); border-bottom-color:var(--red); }
@@ -304,7 +307,7 @@ async function buscarEstadoRemoto(email,senha){
   const r=await fetch(API_URL+'?email='+encodeURIComponent(email)+'&senha='+encodeURIComponent(senha));
   const j=await r.json();
   if(!j.ok) throw new Error(j.erro||'E-mail ou senha incorretos.');
-  return j.state;
+  return {state:j.state,leitor:!!j.leitor};
 }
 async function salvarEstadoRemoto(email,senha,st){
   // text/plain evita o preflight de CORS que o Apps Script não responde direito.
@@ -378,7 +381,9 @@ function vincularPontomais(lojaId,pessoa,colabId){
 }
 
 let state=null;
+let leitor=false; // usuário só de visualização (14/12): nada é salvo nem editado
 function save(){
+  if(leitor) return;
   try{ localStorage.setItem(LS_KEY,JSON.stringify(state)); }catch(e){}
   const login=loginSalvo();
   if(!login) return;
@@ -553,6 +558,7 @@ const escondido=c=>ehTeste(c)&&!!(state.semTeste&&state.semTeste[state.mes]);
 const colabsDaLoja=lojaId=>state.colabs.filter(c=>c.loja===lojaId&&!escondido(c));
 let modoSemTeste=false;
 function gerar(semTeste){
+  if(leitor) return;
   modoSemTeste=!!semTeste;
   if(!semTeste) return gerarCore();
   const todos=state.colabs; state.colabs=todos.filter(c=>!ehTeste(c));
@@ -1293,6 +1299,7 @@ document.addEventListener('click',e=>{
   if(!el){ if(!pop.contains(e.target)) closePop(); return; }
   if(el.classList.contains('tab')){ ui.tab=el.dataset.tab; closePop(); render(); return; }
   const a=el.dataset.act;
+  if(leitor) return; // só visualização: nenhum botão de ação funciona
   if(a==='cell'){ e.stopPropagation(); openPop(el); return; }
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
   if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes])); return; }
@@ -1337,6 +1344,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const el=e.target; const a=el.dataset.act;
+  if(leitor) return;
   if(a==='cobPapel'){ state.lojas.find(l=>l.id===el.dataset.l).cob[el.dataset.g][+el.dataset.i].papel=el.value; markDirty(); }
   if(a==='cobJanela'){ state.lojas.find(l=>l.id===el.dataset.l).cob[el.dataset.g][+el.dataset.i].janela=el.value; markDirty(); }
   if(a==='cobMin'){ state.lojas.find(l=>l.id===el.dataset.l).cob[el.dataset.g][+el.dataset.i].min=Math.max(0,+el.value||0); markDirty(); }
@@ -1352,6 +1360,7 @@ $('#gerarSem').addEventListener('click',()=>doGerar(true));
 $('#imprimir').addEventListener('click',()=>{ try{ window.print(); }catch(err){} });
 function markDirty(){ state.dirty=true; save(); render(); }
 function doGerar(semTeste){
+  if(leitor) return;
   if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
   gerar(semTeste===true); ui.tab='escala'; render();
 }
@@ -1435,14 +1444,18 @@ const sairBtn=document.getElementById('sair');
 async function entrar(email,senha){
   loginErr.textContent='Entrando...';
   try{
-    const remoto=await buscarEstadoRemoto(email,senha);
+    const resp=await buscarEstadoRemoto(email,senha);
+    const remoto=resp.state;
+    leitor=resp.leitor;
+    document.body.classList.toggle('leitor',leitor);
+    if(leitor) ui.tab='escala';
     state = remoto || defaultState();
     state.feriadoEquipe = state.feriadoEquipe || {};
     // Migração (23/11): feriados eram só uma lista de datas (string); agora cada um também
     // diz se a loja fecha nesse dia (Natal) ou funciona com equipe reduzida (os demais).
     state.feriados = (state.feriados||[]).map(f=>typeof f==='string'?{data:f,fechado:f.slice(5)==='12-25'}:f);
     salvarLogin({email,senha});
-    try{ localStorage.setItem(LS_KEY,JSON.stringify(state)); }catch(e){}
+    if(!leitor){ try{ localStorage.setItem(LS_KEY,JSON.stringify(state)); }catch(e){} }
     ui.loja = state.lojas[0] ? state.lojas[0].id : null;
     telaLogin.style.display='none';
     appEl.style.display='';
