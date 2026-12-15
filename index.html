@@ -267,7 +267,8 @@ const DADOS_VERSAO=8;
 // Banco de horas (15/12, pedido do Stênio): o gerador NÃO desconta mais o banco de horas
 // (nenhuma folga compensatória 'C' nem saída antecipada 'P' é planejada sozinha). Pra voltar
 // ao comportamento antigo, trocar pra true — o resto do código de banco de horas segue igual.
-const USAR_BANCO_HORAS=false;
+// Agora é uma chave (botão na aba Banco de horas): state.usarBancoHoras, padrão DESLIGADO.
+const usarBancoHoras=()=>!!(state&&state.usarBancoHoras);
 const MIN_DIA=504; // 8h24 (42h / 5 dias) — regime 5x2 decidido em 23/11
 // Turnos por tipo de dia (seg-sex / sábado / domingo e feriado), definidos em 23/11
 // quando a loja passou para o regime 5x2 de 42h semanais. Cada turno dura 9h24 de
@@ -931,7 +932,7 @@ function gerarCore(per){
     // sexta/sábado vale pra qualquer tipo de folga, não só a semanal.
     const uteis=dias.filter(d=>d.dow>=1&&d.dow<=4&&!d.fer);
     for(const c of ord){
-      if(!USAR_BANCO_HORAS||!(c.saldo>0)) continue;
+      if(!usarBancoHoras()||!(c.saldo>0)) continue;
       const full=Math.floor(c.saldo/MIN_DIA); let blocos=Math.floor((c.saldo-full*MIN_DIA)/60);
       for(let n=0;n<full;n++){
         let best=null,bs=Infinity;
@@ -1050,7 +1051,7 @@ function validar(){
       // só avisa "passou do saldo" se algo FOI planejado (plan>0); saldo negativo sem
       // nenhuma folga planejada não é um erro de planejamento, é só o colaborador devendo horas.
       if(info.plan>0&&info.resto<0) L.push({n:'w',k:'bh',t:`${c.nome}: compensação planejada passa do saldo em ${fmtH(-info.resto)}.`});
-      else if(USAR_BANCO_HORAS&&info.resto>=60) L.push({n:'i',k:'bh',t:`${c.nome}: ${fmtH(info.resto)} do banco de horas ficaram sem planejamento.`});
+      else if(usarBancoHoras()&&info.resto>=60) L.push({n:'i',k:'bh',t:`${c.nome}: ${fmtH(info.resto)} do banco de horas ficaram sem planejamento.`});
     }
     // VR e gerente (24/11): não têm mais uma checagem dedicada aqui — a regra de cobertura
     // "gerente" (quando configurada como janela 'geral') já conta a VR via papelBateOuVR() e
@@ -1250,7 +1251,11 @@ function viewBanco(v){
   const cs=colabsDaLoja(loja.id).sort((a,b)=>a.turno-b.turno||a.nome.localeCompare(b.nome));
   const [y,m]=state.mes.split('-').map(Number); const ant=MESES[(m+10)%12];
   const tzSemana=turnosDaLoja(loja).semana;
-  let h=`<section class="sec" style="max-width:none"><h2>${esc(loja.nome)}: compensação em ${MESES[m-1]} do saldo de ${ant}</h2>
+  const bhOn=usarBancoHoras();
+  let h=`<section class="sec" style="max-width:none;margin-bottom:12px"><h2>Usar o banco de horas ao gerar a escala</h2>
+  <p class="muted" style="max-width:72ch">Estado atual: <b>${bhOn?'LIGADO — o gerador desconta o saldo em folgas compensatórias e saídas antecipadas':'DESLIGADO — o gerador não desconta nada do banco de horas (as escalas saem só com as folgas semanais)'}</b>. Vale para todas as lojas, nas próximas gerações; escalas que já estão prontas não mudam sozinhas.</p>
+  <button class="btn ${bhOn?'':'primary'}" data-act="toggleBH">${bhOn?'Desligar o uso do banco de horas':'Ativar o uso do banco de horas'}</button></section>
+  <section class="sec" style="max-width:none"><h2>${esc(loja.nome)}: compensação em ${MESES[m-1]} do saldo de ${ant}</h2>
   <p class="muted" style="max-width:72ch">Cada 8h24 de saldo vira uma folga compensatória inteira. O que sobrar vira blocos de 1 hora, de segunda a quinta (sexta e sábado o turno tem que estar completo): o turno 1 sai mais cedo e o turno 2 entra mais tarde, sempre na faixa em que os dois turnos se cruzam (${hm(tzSemana[2].ini)} às ${hm(tzSemana[1].fim)}). Sobras menores que 1 hora passam para o mês seguinte. Digite o saldo como 9:10 ou 9h10.</p>
   <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Turno</th><th class="num">Saldo de ${ant}</th><th class="num">Folgas inteiras</th><th class="num">Horas parciais</th><th class="num">Total planejado</th><th class="num">Fica para o próximo mês</th></tr></thead><tbody>`;
   for(const c of cs){
@@ -1352,6 +1357,7 @@ document.addEventListener('click',e=>{
   if(a==='exportarExcel'){ exportarExcel(); return; }
   if(a==='turno'){ state.colabs.find(c=>c.id===el.dataset.c).turno=+el.dataset.t; markDirty(); return; }
   if(a==='sexo'){ state.colabs.find(c=>c.id===el.dataset.c).sexo=el.dataset.s; markDirty(); return; }
+  if(a==='toggleBH'){ state.usarBancoHoras=!state.usarBancoHoras; markDirty(); return; }
   if(a==='vr'){
     // Pode ter mais de 1 VR por loja (25/11 — caso da Sol de Copa, 2 VRs pra 1 gerente): o
     // botão só liga/desliga a pessoa clicada, sem desligar as outras VRs da mesma loja.
