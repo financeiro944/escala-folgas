@@ -264,6 +264,10 @@ const LS_KEY='escala-folgas-v1';
 // recarregar do arquivo/limpar escalas antigas em vez de usar o que já tinha salvo.
 // Quem edita isso é o Claude Code, a pedido do Stênio.
 const DADOS_VERSAO=8;
+// Banco de horas (15/12, pedido do Stênio): o gerador NÃO desconta mais o banco de horas
+// (nenhuma folga compensatória 'C' nem saída antecipada 'P' é planejada sozinha). Pra voltar
+// ao comportamento antigo, trocar pra true — o resto do código de banco de horas segue igual.
+const USAR_BANCO_HORAS=false;
 const MIN_DIA=504; // 8h24 (42h / 5 dias) — regime 5x2 decidido em 23/11
 // Turnos por tipo de dia (seg-sex / sábado / domingo e feriado), definidos em 23/11
 // quando a loja passou para o regime 5x2 de 42h semanais. Cada turno dura 9h24 de
@@ -569,9 +573,19 @@ let modoSemTeste=false;
 function gerar(semTeste,per){
   if(leitor) return;
   modoSemTeste=!!semTeste;
-  if(!semTeste) return gerarCore(per);
-  const todos=state.colabs; state.colabs=todos.filter(c=>!ehTeste(c));
-  try{ return gerarCore(per); } finally{ state.colabs=todos; }
+  // Período (15/12): cada geração por período é uma escala NOVA, que não aproveita nada do que
+  // já estava gerado neste mês — a escala atual do mês fica de lado durante a geração (pra não
+  // ser lida como histórico) e só volta se a geração falhar.
+  const guardada=per?state.escalas[state.mes]:undefined;
+  if(per) delete state.escalas[state.mes];
+  const todos=state.colabs;
+  try{
+    if(semTeste) state.colabs=todos.filter(c=>!ehTeste(c));
+    return gerarCore(per);
+  } finally{
+    state.colabs=todos;
+    if(per&&guardada&&!state.escalas[state.mes]) state.escalas[state.mes]=guardada;
+  }
 }
 function gerarCore(per){
   const dias=per?diasPeriodo(state.mes,per.ini,per.fim):diasDoMes(state.mes); const E={};
@@ -909,7 +923,7 @@ function gerarCore(per){
     // sexta/sábado vale pra qualquer tipo de folga, não só a semanal.
     const uteis=dias.filter(d=>d.dow>=1&&d.dow<=4&&!d.fer);
     for(const c of ord){
-      if(!(c.saldo>0)) continue;
+      if(!USAR_BANCO_HORAS||!(c.saldo>0)) continue;
       const full=Math.floor(c.saldo/MIN_DIA); let blocos=Math.floor((c.saldo-full*MIN_DIA)/60);
       for(let n=0;n<full;n++){
         let best=null,bs=Infinity;
@@ -929,21 +943,7 @@ function gerarCore(per){
   }
   state.periodos=state.periodos||{};
   if(!per){ state.escalas[state.mes]=E; delete state.periodos[state.mes]; }
-  else {
-    // Geração por período (15/12): só os dias do período são gravados; o resto do mês
-    // (dias fora do período) continua como estava. O gerador já olhou os dias anteriores ao
-    // período como histórico (celulaHistorica), então a continuidade (domingos, 7 dias
-    // seguidos, folga depois de domingo) vem da escala que já existia.
-    const p0=state.periodos[state.mes], antigo=state.escalas[state.mes];
-    let base, nova=per;
-    if(antigo&&!p0) base=antigo;
-    else if(antigo&&p0&&!(epochDay(per.fim)<epochDay(p0.ini)-1||epochDay(per.ini)>epochDay(p0.fim)+1)){
-      base=antigo; nova={ini:per.ini<p0.ini?per.ini:p0.ini,fim:per.fim>p0.fim?per.fim:p0.fim};
-    } else base={};
-    for(const id of Object.keys(E)) base[id]=Object.assign(base[id]||{},E[id]);
-    state.escalas[state.mes]=base;
-    state.periodos[state.mes]=nova; // a tela mostra só o período gerado; os outros dias ficam guardados (histórico), só não aparecem
-  }
+  else { state.escalas[state.mes]=E; state.periodos[state.mes]=per; } // escala nova só do período
   state.dirty=false;
   state.semTeste=state.semTeste||{}; state.semTeste[state.mes]=modoSemTeste; save();
 }
@@ -1042,7 +1042,7 @@ function validar(){
       // só avisa "passou do saldo" se algo FOI planejado (plan>0); saldo negativo sem
       // nenhuma folga planejada não é um erro de planejamento, é só o colaborador devendo horas.
       if(info.plan>0&&info.resto<0) L.push({n:'w',k:'bh',t:`${c.nome}: compensação planejada passa do saldo em ${fmtH(-info.resto)}.`});
-      else if(info.resto>=60) L.push({n:'i',k:'bh',t:`${c.nome}: ${fmtH(info.resto)} do banco de horas ficaram sem planejamento.`});
+      else if(USAR_BANCO_HORAS&&info.resto>=60) L.push({n:'i',k:'bh',t:`${c.nome}: ${fmtH(info.resto)} do banco de horas ficaram sem planejamento.`});
     }
     // VR e gerente (24/11): não têm mais uma checagem dedicada aqui — a regra de cobertura
     // "gerente" (quando configurada como janela 'geral') já conta a VR via papelBateOuVR() e
@@ -1411,10 +1411,7 @@ function doGerar(semTeste,perForcado){
   const per=perForcado!==undefined?perForcado:lerPeriodo();
   if(per===false) return;
   if(per){
-    const p0=state.periodos&&state.periodos[state.mes];
-    const longe=p0&&(epochDay(per.fim)<epochDay(p0.ini)-1||epochDay(per.ini)>epochDay(p0.fim)+1);
-    if(longe&&!confirm('Este mês já tem escala gerada só de '+fmtD(p0.ini)+' a '+fmtD(p0.fim)+'. Como o novo período não encosta nesse, ela será substituída pelo período '+fmtD(per.ini)+' a '+fmtD(per.fim)+'. Continuar?')) return;
-    if(!longe&&state.escalas[state.mes]&&!confirm('Gerar de novo substitui só os dias de '+fmtD(per.ini)+' a '+fmtD(per.fim)+' (incluindo ajustes manuais nesses dias). Os outros dias do mês ficam guardados, mas a tela passa a mostrar só o período. Continuar?')) return;
+    if(state.escalas[state.mes]&&!confirm('Vai gerar uma escala NOVA só de '+fmtD(per.ini)+' a '+fmtD(per.fim)+'. O que já estava gerado neste mês (inclusive ajustes manuais e os outros dias) será descartado. Continuar?')) return;
   } else if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
   gerar(semTeste===true,per||undefined); ui.tab='escala'; render();
 }
