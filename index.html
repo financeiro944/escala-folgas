@@ -63,7 +63,7 @@ button{ cursor:pointer; }
 
 /* abas */
 /* usuário só de visualização (14/12): só filtros de mês e loja, Imprimir e Sair */
-body.leitor #gerar,body.leitor #gerarSem,body.leitor .tabs,body.leitor .banner,body.leitor [data-act="exportarExcel"]{ display:none !important; }
+body.leitor .periodo,body.leitor #gerar,body.leitor #gerarSem,body.leitor .tabs,body.leitor .banner,body.leitor [data-act="exportarExcel"]{ display:none !important; }
 body.leitor .grid button[data-act="cell"]{ cursor:default; pointer-events:none; }
 .tabs{ display:flex; gap:4px; margin:18px 0 0; overflow-x:auto; }
 .tab{ border:none; background:none; padding:10px 14px; font-weight:600; color:var(--muted); border-bottom:3px solid transparent; white-space:nowrap; }
@@ -236,6 +236,8 @@ table.list{ width:100%; border-collapse:collapse; min-width:640px; }
     <div class="controls">
       <label class="field">Mês<input type="month" id="mes"></label>
       <label class="field">Loja<select id="loja"></select></label>
+      <label class="field periodo" title="Deixe vazio para gerar o mês inteiro. Preencha De e Até para gerar só esse período (dentro do mês escolhido).">De<input type="date" id="perIni"></label>
+      <label class="field periodo" title="Deixe vazio para gerar o mês inteiro.">Até<input type="date" id="perFim"></label>
       <button class="btn primary" id="gerar">Gerar escala (com testes ?)</button>
       <button class="btn" id="gerarSem">Gerar escala (sem testes ?)</button>
       <button class="btn ghost" id="imprimir">Imprimir</button>
@@ -419,6 +421,12 @@ function diasDoMes(mes){
     out.push({iso,d,dow,fer:!!info,ferFechado:info?info.fechado:false,wk:epochDay(iso)-((dow+6)%7)}); }
   return out;
 }
+// Geração por período (15/12): dias do mês entre ini e fim (inclusive).
+function isoDeEpoch(n){ const d=new Date(Date.UTC(1970,0,1+n)); return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()); }
+function diasPeriodo(mes,ini,fim){ return diasDoMes(mes).filter(d=>d.iso>=ini&&d.iso<=fim); }
+// Dias que a escala do mês atual mostra: só o período gerado (quando o mês foi gerado por
+// período e ainda não tem o resto) ou o mês inteiro.
+function diasVisiveis(){ const p=state.periodos&&state.periodos[state.mes]; return p?diasPeriodo(state.mes,p.ini,p.fim):diasDoMes(state.mes); }
 // Estado de um colaborador numa data de OUTRO mês já gerado (histórico) — usado para não
 // escalar alguém que trabalhou no domingo/feriado anterior, ou estourar o limite de 7 dias
 // seguidos, bem na virada do mês (23/11). Procura em state.escalas, não precisa gerar de novo.
@@ -538,7 +546,7 @@ function pontuar(E,dias,loja,cs,c,d,paresDevemDiferir){
   // foi folga no mês anterior — o dia que ela mais repetiu pesa mais, um dia usado só 1 vez
   // pesa pouco.
   {
-    const mesAnt=diaMenos(dias[0].iso,1).slice(0,7);
+    const mesAnt=diaMenos(dias[0].iso.slice(0,7)+'-01',1).slice(0,7);
     const vezes=diasDoMes(mesAnt).filter(d2=>{ if(d2.dow!==d.dow) return false; const cel=celulaHistorica(c.id,d2.iso); return cel&&ehFolga(cel); }).length;
     sc+=vezes*25;
   }
@@ -557,15 +565,15 @@ const ehTeste=c=>String(c.id).includes('_teste_');
 const escondido=c=>ehTeste(c)&&!!(state.semTeste&&state.semTeste[state.mes]);
 const colabsDaLoja=lojaId=>state.colabs.filter(c=>c.loja===lojaId&&!escondido(c));
 let modoSemTeste=false;
-function gerar(semTeste){
+function gerar(semTeste,per){
   if(leitor) return;
   modoSemTeste=!!semTeste;
-  if(!semTeste) return gerarCore();
+  if(!semTeste) return gerarCore(per);
   const todos=state.colabs; state.colabs=todos.filter(c=>!ehTeste(c));
-  try{ return gerarCore(); } finally{ state.colabs=todos; }
+  try{ return gerarCore(per); } finally{ state.colabs=todos; }
 }
-function gerarCore(){
-  const dias=diasDoMes(state.mes); const E={};
+function gerarCore(per){
+  const dias=per?diasPeriodo(state.mes,per.ini,per.fim):diasDoMes(state.mes); const E={};
   for(const c of state.colabs){ E[c.id]={}; for(const d of dias) E[c.id][d.iso]={s:emFerias(c,d.iso)?'V':'T',p:0}; }
   // Sem fim de semana (25/11, Decolores): quem nunca trabalha sábado/domingo por contrato (ex.:
   // estoquista com jornada fixa seg-sex) já nasce com esses 2 dias como folga fixa — conta como
@@ -804,6 +812,16 @@ function gerarCore(){
       // segunda obrigatória (regra acima), quando caem nessa semana, já contam para a conta.
       const completa=sem.dias.length>=4;
       const necessario=sem.dias.length>=7?2:1;
+      // Geração por período (15/12): se a semana (seg-dom) é cortada pelo período, as folgas dos
+      // dias de fora (já gerados antes) contam pra conta das 2 folgas da semana — só quando
+      // esses dias existem na escala; sem dado, vale a regra de borda de sempre.
+      const foraDaSemana=c=>{
+        if(!per) return null; const out=[];
+        for(let k=0;k<7;k++){ const iso=isoDeEpoch(sem.wk+k); if(!sem.dias.some(d=>d.iso===iso)) out.push(iso); }
+        if(!out.length) return null;
+        let f=0; for(const iso of out){ const cel=celulaHistorica(c.id,iso); if(!cel) return null; if(ehFolga(cel)) f++; }
+        return f;
+      };
       const urg=c=>{ let m=Infinity; for(const d of sem.dias){ if(proibidaFolga(d)||E[c.id][d.iso].s!=='T') continue; const {b,a}=sequencia(E[c.id],dias,dias.indexOf(d)); m=Math.min(m,Math.max(0,b-4)+Math.max(0,a-4)); } return m===Infinity?0:m; };
       const ordSem=[...ord].sort((x,y)=>urg(y)-urg(x));
       for(const c of ordSem){
@@ -811,18 +829,19 @@ function gerarCore(){
         // Sem fim de semana (25/11): já folga sábado+domingo toda semana por contrato — não
         // entra no gerador de folga semanal (senão ganharia uma 3ª folga indevida).
         if(c.folgaFimDeSemana) continue;
-        if(!completa&&urg(c)<=0) continue;
-        const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])).length;
+        const fora=foraDaSemana(c); const comp=completa||fora!==null;
+        if(!comp&&urg(c)<=0) continue;
+        const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])).length+(fora||0);
         // semana incompleta: a folga é um extra de alívio (1, igual já era antes), não a
         // obrigação cheia de 2 — por isso o alvo aqui é "mais 1", não "necessario".
-        const alvo=completa?necessario:jaTem+1;
+        const alvo=fora!==null?2:(completa?necessario:jaTem+1);
         let faltam=alvo-jaTem;
         for(let n=0;n<faltam;n++){
           let best=null,bs=Infinity;
           for(const d of sem.dias){ if(proibidaFolga(d)||E[c.id][d.iso].s!=='T') continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
           // na semana incompleta a folga é um extra, não obrigação legal: não vale a pena
           // furar a cobertura mínima só para aliviar uma sequência (por isso só na cheia).
-          if(best&&(completa||!quebraCobertura(loja,E,cs,best,c))) E[c.id][best.iso].s='F';
+          if(best&&(comp||!quebraCobertura(loja,E,cs,best,c))) E[c.id][best.iso].s='F';
           else break;
         }
       }
@@ -907,13 +926,30 @@ function gerarCore(){
       }
     }
   }
-  state.escalas[state.mes]=E; state.dirty=false;
+  state.periodos=state.periodos||{};
+  if(!per){ state.escalas[state.mes]=E; delete state.periodos[state.mes]; }
+  else {
+    // Geração por período (15/12): só os dias do período são gravados; o resto do mês
+    // (dias fora do período) continua como estava. O gerador já olhou os dias anteriores ao
+    // período como histórico (celulaHistorica), então a continuidade (domingos, 7 dias
+    // seguidos, folga depois de domingo) vem da escala que já existia.
+    const p0=state.periodos[state.mes], antigo=state.escalas[state.mes];
+    let base, nova=per;
+    if(antigo&&!p0) base=antigo;
+    else if(antigo&&p0&&!(epochDay(per.fim)<epochDay(p0.ini)-1||epochDay(per.ini)>epochDay(p0.fim)+1)){
+      base=antigo; nova={ini:per.ini<p0.ini?per.ini:p0.ini,fim:per.fim>p0.fim?per.fim:p0.fim};
+    } else base={};
+    for(const id of Object.keys(E)) base[id]=Object.assign(base[id]||{},E[id]);
+    state.escalas[state.mes]=base;
+    if(antigo&&!p0) delete state.periodos[state.mes]; else state.periodos[state.mes]=nova;
+  }
+  state.dirty=false;
   state.semTeste=state.semTeste||{}; state.semTeste[state.mes]=modoSemTeste; save();
 }
 
 /* validação */
 function validar(){
-  const E=state.escalas[state.mes]; const dias=diasDoMes(state.mes);
+  const E=state.escalas[state.mes]; const dias=diasVisiveis();
   const r={cob:{},cel:{},lista:{},colab:{}};
   if(!E) return r;
   for(const loja of state.lojas){
@@ -1030,13 +1066,14 @@ function render(){
 function viewEscala(v){
   const E=state.escalas[state.mes]; const [y,m]=state.mes.split('-').map(Number);
   if(!E) return `<div class="empty"><h2>Nenhuma escala para ${MESES[m-1]} de ${y}</h2><p>A escala é gerada a partir das equipes, da cobertura mínima, das regras de domingo, das férias e do banco de horas do mês anterior. Depois você ajusta qualquer dia clicando nele.</p><button class="btn primary" data-act="gerar">Gerar escala de ${MESES[m-1]}</button></div>`;
-  const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasDoMes(state.mes);
+  const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasVisiveis();
   const cs=colabsDaLoja(loja.id);
   const L=v.lista[loja.id]||[];
   const nCob=L.filter(x=>x.k==='cob').length, nReg=L.filter(x=>x.k==='reg').length, nSeq=L.filter(x=>x.k==='seq').length;
   const totF=cs.reduce((s,c)=>s+dias.filter(d=>E[c.id][d.iso].s==='C').length,0);
   const totP=cs.reduce((s,c)=>s+dias.reduce((a,d)=>a+(E[c.id][d.iso].s==='P'?E[c.id][d.iso].p:0),0),0);
-  let h=`<div class="summary">
+  const pAtual=state.periodos&&state.periodos[state.mes];
+  let h=(pAtual?`<p class="muted no-print" style="margin:0 0 10px">Escala gerada só para o período de ${fmtD(pAtual.ini)} a ${fmtD(pAtual.fim)}.</p>`:'')+`<div class="summary">
     <span class="item ${nCob?'bad':'good'}"><span class="big">${nCob}</span>dias com cobertura abaixo do mínimo</span>
     <span class="item ${nReg?'bad':'good'}"><span class="big">${nReg}</span>regras de folga quebradas</span>
     <span class="item ${nSeq?'bad':'good'}"><span class="big">${nSeq}</span>sequências acima de 7 dias</span>
@@ -1200,7 +1237,7 @@ function viewEquipes(){
 function viewBanco(v){
   const loja=state.lojas.find(l=>l.id===ui.loja);
   if(!loja) return `<div class="empty"><h2>Nenhuma loja cadastrada ainda</h2><p>Cadastre uma loja e uma equipe na aba "Equipes e cobertura" primeiro.</p></div>`;
-  const E=state.escalas[state.mes]; const dias=diasDoMes(state.mes);
+  const E=state.escalas[state.mes]; const dias=diasVisiveis();
   const cs=colabsDaLoja(loja.id).sort((a,b)=>a.turno-b.turno||a.nome.localeCompare(b.nome));
   const [y,m]=state.mes.split('-').map(Number); const ant=MESES[(m+10)%12];
   const tzSemana=turnosDaLoja(loja).semana;
@@ -1302,7 +1339,7 @@ document.addEventListener('click',e=>{
   if(leitor) return; // só visualização: nenhum botão de ação funciona
   if(a==='cell'){ e.stopPropagation(); openPop(el); return; }
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
-  if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes])); return; }
+  if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes]),(state.periodos&&state.periodos[state.mes])||null); return; }
   if(a==='exportarExcel'){ exportarExcel(); return; }
   if(a==='turno'){ state.colabs.find(c=>c.id===el.dataset.c).turno=+el.dataset.t; markDirty(); return; }
   if(a==='sexo'){ state.colabs.find(c=>c.id===el.dataset.c).sexo=el.dataset.s; markDirty(); return; }
@@ -1353,16 +1390,32 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closePop(); });
 window.addEventListener('resize',closePop);
-$('#mes').addEventListener('change',e=>{ if(e.target.value){ state.mes=e.target.value; save(); closePop(); render(); } });
+$('#mes').addEventListener('change',e=>{ if(e.target.value){ $('#perIni').value=''; $('#perFim').value=''; state.mes=e.target.value; save(); closePop(); render(); } });
 $('#loja').addEventListener('change',e=>{ ui.loja=e.target.value; render(); });
 $('#gerar').addEventListener('click',()=>doGerar(false));
 $('#gerarSem').addEventListener('click',()=>doGerar(true));
 $('#imprimir').addEventListener('click',()=>{ try{ window.print(); }catch(err){} });
 function markDirty(){ state.dirty=true; save(); render(); }
-function doGerar(semTeste){
+// Lê os campos De/Até: null = mês inteiro; {ini,fim} = período; false = preenchimento inválido.
+function lerPeriodo(){
+  const ini=$('#perIni').value, fim=$('#perFim').value;
+  if(!ini&&!fim) return null;
+  if(!ini||!fim){ alert('Para gerar por período, preencha as duas datas (De e Até) ou deixe as duas vazias para o mês inteiro.'); return false; }
+  if(ini>fim){ alert('A data inicial (De) não pode ser depois da final (Até).'); return false; }
+  if(ini.slice(0,7)!==state.mes||fim.slice(0,7)!==state.mes){ alert('O período precisa estar dentro do mês escolhido ('+state.mes.split('-').reverse().join('/')+'). Ajuste o mês ou as datas.'); return false; }
+  return {ini,fim};
+}
+function doGerar(semTeste,perForcado){
   if(leitor) return;
-  if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
-  gerar(semTeste===true); ui.tab='escala'; render();
+  const per=perForcado!==undefined?perForcado:lerPeriodo();
+  if(per===false) return;
+  if(per){
+    const p0=state.periodos&&state.periodos[state.mes];
+    const longe=p0&&(epochDay(per.fim)<epochDay(p0.ini)-1||epochDay(per.ini)>epochDay(p0.fim)+1);
+    if(longe&&!confirm('Este mês já tem escala gerada só de '+fmtD(p0.ini)+' a '+fmtD(p0.fim)+'. Como o novo período não encosta nesse, ela será substituída pelo período '+fmtD(per.ini)+' a '+fmtD(per.fim)+'. Continuar?')) return;
+    if(!longe&&state.escalas[state.mes]&&!confirm('Gerar de novo substitui só os dias de '+fmtD(per.ini)+' a '+fmtD(per.fim)+' (incluindo ajustes manuais nesses dias). O resto do mês não muda. Continuar?')) return;
+  } else if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
+  gerar(semTeste===true,per||undefined); ui.tab='escala'; render();
 }
 // Exportar Excel (25/11): gera um arquivo .xls (HTML com marcação do Excel), não um .xlsx de
 // verdade — decisão do Stênio pra não precisar carregar nenhuma biblioteca externa (o app
@@ -1370,7 +1423,7 @@ function doGerar(semTeste){
 // diferente da extensão" na primeira vez. As cores são fixas no tema claro (não dá pra usar
 // var(--cor) aqui, o Excel não entende CSS, só estilo inline em cada célula).
 function exportarExcel(){
-  const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasDoMes(state.mes);
+  const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasVisiveis();
   const E=state.escalas[state.mes]; if(!E) return;
   const cs=colabsDaLoja(loja.id);
   const [y,m]=state.mes.split('-').map(Number);
@@ -1451,6 +1504,7 @@ async function entrar(email,senha){
     if(leitor) ui.tab='escala';
     state = remoto || defaultState();
     state.feriadoEquipe = state.feriadoEquipe || {};
+    state.periodos = state.periodos || {};
     // Migração (23/11): feriados eram só uma lista de datas (string); agora cada um também
     // diz se a loja fecha nesse dia (Natal) ou funciona com equipe reduzida (os demais).
     state.feriados = (state.feriados||[]).map(f=>typeof f==='string'?{data:f,fechado:f.slice(5)==='12-25'}:f);
