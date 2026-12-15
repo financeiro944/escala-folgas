@@ -941,7 +941,7 @@ function gerarCore(per){
     } else base={};
     for(const id of Object.keys(E)) base[id]=Object.assign(base[id]||{},E[id]);
     state.escalas[state.mes]=base;
-    if(antigo&&!p0) delete state.periodos[state.mes]; else state.periodos[state.mes]=nova;
+    state.periodos[state.mes]=nova; // a tela mostra só o período gerado; os outros dias ficam guardados (histórico), só não aparecem
   }
   state.dirty=false;
   state.semTeste=state.semTeste||{}; state.semTeste[state.mes]=modoSemTeste; save();
@@ -1413,7 +1413,7 @@ function doGerar(semTeste,perForcado){
     const p0=state.periodos&&state.periodos[state.mes];
     const longe=p0&&(epochDay(per.fim)<epochDay(p0.ini)-1||epochDay(per.ini)>epochDay(p0.fim)+1);
     if(longe&&!confirm('Este mês já tem escala gerada só de '+fmtD(p0.ini)+' a '+fmtD(p0.fim)+'. Como o novo período não encosta nesse, ela será substituída pelo período '+fmtD(per.ini)+' a '+fmtD(per.fim)+'. Continuar?')) return;
-    if(!longe&&state.escalas[state.mes]&&!confirm('Gerar de novo substitui só os dias de '+fmtD(per.ini)+' a '+fmtD(per.fim)+' (incluindo ajustes manuais nesses dias). O resto do mês não muda. Continuar?')) return;
+    if(!longe&&state.escalas[state.mes]&&!confirm('Gerar de novo substitui só os dias de '+fmtD(per.ini)+' a '+fmtD(per.fim)+' (incluindo ajustes manuais nesses dias). Os outros dias do mês ficam guardados, mas a tela passa a mostrar só o período. Continuar?')) return;
   } else if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
   gerar(semTeste===true,per||undefined); ui.tab='escala'; render();
 }
