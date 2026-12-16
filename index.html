@@ -1165,7 +1165,7 @@ function viewEscala(v){
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // folga 5x2 = qualquer folga exceto feriado (a de domingo também entra)
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td class="tot">${totTrab}</td><td class="tot">${totFolga}</td><td class="tot">${totFolgaDom}</td>`;
     h+='</tr>';
@@ -1519,7 +1519,7 @@ function exportarExcel(){
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // folga 5x2 = qualquer folga exceto feriado (a de domingo também entra)
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td align="center" style="font-weight:bold">${totTrab}</td><td align="center" style="font-weight:bold">${totFolga}</td><td align="center" style="font-weight:bold">${totFolgaDom}</td></tr>`;
   }
