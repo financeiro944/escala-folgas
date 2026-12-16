@@ -414,9 +414,10 @@ function diaDoComerciario(ano){
 // Info de feriado de uma data: {fechado, computado} ou null se não for feriado.
 // fechado=true → a loja não abre (Natal e Dia do Comerciário); fechado=false → equipe
 // reduzida escolhida à parte, igual domingo (demais feriados cadastrados).
-// Feriado de equipe reduzida (não fechado) só vale — folga pra quem não está na equipe, folga no dia
-// seguinte, cobertura de feriado — depois que o Stênio escolhe a equipe daquele dia (16/12). Sem
-// equipe escolhida, é um dia normal: ninguém ganha folga por causa dele.
+// Feriado de equipe reduzida (não fechado) SEM equipe escolhida na aba Regras e feriados (16/12):
+// segue a regra de domingo — revezamento de metade da equipe trabalhando (ferPendente), com a
+// cobertura mínima de domingo e a folga no dia seguinte pra quem trabalhou. Escolhendo a equipe,
+// vale a escolha.
 function temEquipeFeriado(iso){ const eq=state&&state.feriadoEquipe&&state.feriadoEquipe[iso]; return !!eq&&Object.values(eq).some(Boolean); }
 function infoFeriado(iso){
   const ano=+iso.slice(0,4);
@@ -428,7 +429,7 @@ function diasDoMes(mes){
   const [y,m]=mes.split('-').map(Number); const n=new Date(Date.UTC(y,m,0)).getUTCDate(); const out=[];
   for(let d=1;d<=n;d++){ const iso=`${y}-${pad(m)}-${pad(d)}`; const dow=parseISO(iso).getUTCDay();
     const info=infoFeriado(iso);
-    out.push({iso,d,dow,fer:!!info&&(info.fechado||temEquipeFeriado(iso)),ferPendente:!!info&&!info.fechado&&!temEquipeFeriado(iso),ferFechado:info?info.fechado:false,wk:epochDay(iso)-((dow+6)%7)}); }
+    out.push({iso,d,dow,fer:!!info,ferPendente:!!info&&!info.fechado&&!temEquipeFeriado(iso),ferFechado:info?info.fechado:false,wk:epochDay(iso)-((dow+6)%7)}); }
   return out;
 }
 // Geração por período (15/12): dias do mês entre ini e fim (inclusive).
@@ -767,6 +768,18 @@ function gerarCore(per){
         }
       });
     }
+    // Feriado sem equipe escolhida (16/12): mesma regra do domingo — metade da equipe (pela fase
+    // do revezamento) folga, e se a cobertura mínima de domingo ficar abaixo volta o mínimo de
+    // gente necessário, priorizando quem foi menos chamado. Loja fechada aos domingos não entra
+    // (ordDomingo vazio): lá o feriado sem equipe é um dia normal.
+    dias.filter(d=>d.ferPendente&&d.dow!==0).forEach(d=>{
+      const k=Math.floor(epochDay(d.iso)/7);
+      ordDomingo.forEach(c=>{ if(E[c.id][d.iso].s==='T'&&k%2===fase[c.id]) E[c.id][d.iso].s='F'; });
+      let trab=cs.filter(c=>trabalha(E[c.id][d.iso])).length;
+      const domMin=minimoDomTotal(loja);
+      const folgados=ordDomingo.filter(c=>E[c.id][d.iso].s==='F').sort((a,b)=>revertCount[a.id]-revertCount[b.id]);
+      while(trab<domMin&&folgados.length){ const c=folgados.shift(); E[c.id][d.iso].s='T'; revertCount[c.id]++; trab++; }
+    });
     // Domingo raro (25/11, Decolores): pessoa marcada como domingoRaro trabalha quase todo
     // domingo (não entra no revezamento quinzenal acima, por não ter ninguém do papel dela pra
     // revezar) — só folga o mínimo exigido no mês: 1 domingo, ou 2 se o mês tiver 5 domingos.
@@ -789,6 +802,7 @@ function gerarCore(per){
     dias.filter(d=>d.fer).forEach(d=>{
       cs.forEach(c=>{ if(E[c.id][d.iso].s==='V') return;
         if(d.ferFechado){ E[c.id][d.iso].s='F'; return; }
+        if(d.ferPendente) return; // sem equipe escolhida: já foi tratado pela regra de domingo acima
         const eq=(state.feriadoEquipe&&state.feriadoEquipe[d.iso])||{};
         E[c.id][d.iso].s=eq[c.id]?'T':'F';
       });
@@ -803,7 +817,7 @@ function gerarCore(per){
     // qual for o dia da semana — substitui a regra antiga que só valia pra domingo→segunda.
     // Isso conta como uma das 2 folgas semanais daquela semana.
     dias.forEach((d,i)=>{
-      const gatilho=d.dow===0||(d.fer&&!d.ferFechado);
+      const gatilho=d.dow===0||(d.fer&&!d.ferFechado&&!(loja.domingoFechado&&d.ferPendente));
       if(!gatilho) return;
       const prox=dias[i+1];
       if(!prox||prox.fer) return; // sem dado do mês seguinte aqui, ou respeita a equipe escolhida pro feriado seguinte
@@ -817,7 +831,7 @@ function gerarCore(per){
       if(!dia0.fer){
         const anteriorIso=diaAnterior(dia0.iso);
         const infoAnt=infoFeriado(anteriorIso);
-        const gatilhoAnterior=parseISO(anteriorIso).getUTCDay()===0||(infoAnt&&!infoAnt.fechado&&temEquipeFeriado(anteriorIso));
+        const gatilhoAnterior=parseISO(anteriorIso).getUTCDay()===0||(infoAnt&&!infoAnt.fechado);
         if(gatilhoAnterior) cs.forEach(c=>{
           if(E[c.id][dia0.iso].s==='T'&&trabalhouHistorico(c.id,anteriorIso)){
             E[c.id][dia0.iso].s='F'; protegidas.add(c.id+'|'+dia0.iso);
@@ -1041,7 +1055,7 @@ function validar(){
       // equipe reduzida precisa folgar no dia seguinte, não importa o dia da semana. Pega
       // também ajustes manuais que quebrem a regra, não só o que o gerador produz.
       dias.forEach((d,i)=>{
-        const gatilho=d.dow===0||(d.fer&&!d.ferFechado);
+        const gatilho=d.dow===0||(d.fer&&!d.ferFechado&&!(loja.domingoFechado&&d.ferPendente));
         if(!gatilho) return;
         const prox=dias[i+1]; if(!prox) return;
         if(row[d.iso].s!=='V'&&trabalha(row[d.iso])&&trabalha(row[prox.iso])){
@@ -1054,7 +1068,7 @@ function validar(){
       {
         const dia0=dias[0], anteriorIso=diaAnterior(dia0.iso);
         const infoAnt=infoFeriado(anteriorIso);
-        const gatilhoAnterior=parseISO(anteriorIso).getUTCDay()===0||(infoAnt&&!infoAnt.fechado&&temEquipeFeriado(anteriorIso));
+        const gatilhoAnterior=parseISO(anteriorIso).getUTCDay()===0||(infoAnt&&!infoAnt.fechado);
         if(gatilhoAnterior&&trabalhouHistorico(c.id,anteriorIso)&&trabalha(row[dia0.iso])){
           info.err++; r.cel[c.id+'|'+dia0.iso]='err';
           L.push({n:'e',k:'reg',t:`${c.nome}: trabalhou em ${fmtD(anteriorIso)} (mês anterior) mas não folgou em ${fmtD(dia0.iso)}.`});
@@ -1114,7 +1128,7 @@ function viewEscala(v){
     <button class="btn no-print" data-act="exportarExcel" style="align-self:center">Exportar Excel</button></div>
   <div class="legend"><span><b class="chip mk-T">T</b>Trabalha</span><span><b class="chip mk-F">F</b>Folga semanal</span><span><b class="chip mk-C">C</b>Folga compensatória</span><span><b class="chip mk-P">−1h</b>Saída antecipada (turno 1) ou entrada mais tarde (turno 2)</span><span><b class="chip mk-V">Fér</b>Férias</span><span><b class="chip mk-ok">OK</b>Cobertura mínima atendida</span><span><b class="chip mk-alerta">⚠</b>Abaixo do mínimo</span><span class="nome-t1">● Turno 1</span><span class="nome-t2">● Turno 2</span><span>Toque em um dia para alterar.</span></div>
   <div class="grid-wrap"><table class="grid"><thead><tr><th class="name">${esc(loja.nome)}</th>`;
-  for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?'<span class="fer">feriado</span>':(d.ferPendente?'<span class="fer" style="color:var(--muted);font-weight:500" title="Feriado sem equipe escolhida na aba Regras e feriados: tratado como dia normal">feriado*</span>':'')}</th>`;
+  for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?(d.ferPendente?'<span class="fer" title="Feriado sem equipe escolhida na aba Regras e feriados: segue a regra de domingo">feriado*</span>':'<span class="fer">feriado</span>'):''}</th>`;
   // Totais por pessoa (25/11, pedido do Stênio): 3 colunas no fim da tabela — dias
   // trabalhados, folgas (semanal + compensatória, sem contar férias) e folgas de domingo.
   h+='<th class="tot">Trabalhou</th><th class="tot">Folgas</th><th class="tot">Folgas dom.</th>';
