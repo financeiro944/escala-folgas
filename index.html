@@ -312,15 +312,16 @@ const LOGIN_KEY='escala-folgas-login';
 const loginSalvo=()=>{ try{ return JSON.parse(localStorage.getItem(LOGIN_KEY)||'null'); }catch(e){ return null; } };
 const salvarLogin=l=>{ try{ localStorage.setItem(LOGIN_KEY,JSON.stringify(l)); }catch(e){} };
 const limparLogin=()=>{ try{ localStorage.removeItem(LOGIN_KEY); }catch(e){} };
+async function fetchComTempo(url,opts,ms){ const c=new AbortController(); const t=setTimeout(()=>c.abort(),ms||45000); try{ return await fetch(url,Object.assign({},opts||{},{signal:c.signal})); }catch(e){ if(e&&e.name==='AbortError') throw new Error('O servidor demorou demais para responder (mais de '+Math.round((ms||45000)/1000)+'s). Tente de novo em instantes.'); throw new Error('Falha de conexão com o servidor: '+(e&&e.message||e)); }finally{ clearTimeout(t); } }
 async function buscarEstadoRemoto(email,senha){
-  const r=await fetch(API_URL+'?email='+encodeURIComponent(email)+'&senha='+encodeURIComponent(senha));
+  const r=await fetchComTempo(API_URL+'?email='+encodeURIComponent(email)+'&senha='+encodeURIComponent(senha));
   const j=await r.json();
   if(!j.ok) throw new Error(j.erro||'E-mail ou senha incorretos.');
   return {state:j.state,leitor:!!j.leitor};
 }
 async function salvarEstadoRemoto(email,senha,st){
   // text/plain evita o preflight de CORS que o Apps Script não responde direito.
-  const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({email,senha,state:st})});
+  const r=await fetchComTempo(API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({email,senha,state:st})},90000);
   const j=await r.json();
   if(!j.ok) throw new Error(j.erro||'Falha ao salvar.');
 }
@@ -1596,7 +1597,7 @@ async function entrar(email,senha){
     appEl.style.display='';
     render();
   }catch(err){
-    loginErr.textContent='E-mail ou senha incorretos, ou sem conexão com o servidor. Tente de novo.';
+    console.error('Erro ao entrar:',err); telaLogin.style.display=''; appEl.style.display='none'; loginErr.textContent=(err&&err.message?err.message:'Erro desconhecido')+' (Se persistir, aperte Ctrl+F5 e tente de novo.)';
   }
 }
 loginForm.addEventListener('submit',e=>{ e.preventDefault(); entrar(emailInput.value.trim(),senhaInput.value.trim()); });
