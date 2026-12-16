@@ -1146,7 +1146,7 @@ function viewEscala(v){
   for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?(d.ferPendente?'<span class="fer" title="Feriado sem equipe escolhida na aba Regras e feriados: segue a regra de domingo">feriado*</span>':'<span class="fer">feriado</span>'):''}</th>`;
   // Totais por pessoa (25/11, pedido do Stênio): 3 colunas no fim da tabela — dias
   // trabalhados, folgas (semanal + compensatória, sem contar férias) e folgas de domingo.
-  h+='<th class="tot">Trabalhou</th><th class="tot">Folgas</th><th class="tot">Folgas dom.</th>';
+  h+='<th class="tot">Trabalhou</th><th class="tot">Folgas 5X2</th><th class="tot">Folgas dom.</th>';
   h+='</tr></thead><tbody>';
   // Ordem fixa por função (25/11, pedido do Stênio): Gerente, Vendedor, Caixa, Estoquista — a
   // cor do nome (verde turno 1 / azul turno 2) substitui a linha divisória que existia antes
@@ -1164,7 +1164,7 @@ function viewEscala(v){
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>row[d.iso].s==='F'||row[d.iso].s==='C').length;
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td class="tot">${totTrab}</td><td class="tot">${totFolga}</td><td class="tot">${totFolgaDom}</td>`;
     h+='</tr>';
@@ -1506,7 +1506,7 @@ function exportarExcel(){
   let h=`<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;border-color:${LINHA};font-family:Calibri,Arial,sans-serif;font-size:11pt">
     <tr><th style="background:${CINZA};text-align:left;padding:6px 10px">${esc2(loja.nome)} — ${esc2(MESES[m-1])} de ${y}</th>`;
   for(const d of dias) h+=`<th style="background:${d.dow===0?SUN:CINZA};padding:4px 2px">${WD[d.dow]}<br>${pad(d.d)}${d.fer?`<br><span style="color:#c8102e;font-size:9pt">feriado</span>`:''}</th>`;
-  h+=`<th style="background:${CINZA}">Trabalhou</th><th style="background:${CINZA}">Folgas</th><th style="background:${CINZA}">Folgas dom.</th></tr>`;
+  h+=`<th style="background:${CINZA}">Trabalhou</th><th style="background:${CINZA}">Folgas 5X2</th><th style="background:${CINZA}">Folgas dom.</th></tr>`;
   for(const c of csOrdenado){
     const corNome=c.turno===1?VERDE:AZUL;
     h+=`<tr><td style="text-align:left;padding:6px 10px"><b style="color:${corNome}">${esc2(c.nome)}</b><br><span style="color:${MUTED};font-size:9pt">${esc2(c.funcao)}</span></td>`;
@@ -1518,7 +1518,7 @@ function exportarExcel(){
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>row[d.iso].s==='F'||row[d.iso].s==='C').length;
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td align="center" style="font-weight:bold">${totTrab}</td><td align="center" style="font-weight:bold">${totFolga}</td><td align="center" style="font-weight:bold">${totFolgaDom}</td></tr>`;
   }
