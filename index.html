@@ -858,11 +858,15 @@ function gerarCore(per){
         // Loja fechada aos domingos (16/12, Cores do Saara): numa semana cortada (borda do mês ou
         // do período) o domingo de folga automática NÃO conta como a folga "livre" da semana — a
         // pessoa precisa de mais uma folga de segunda a quinta, senão ficava só com o domingo.
+        // Estendido (16/12, tarde): vale pra TODA semana, não só a cortada, e o feriado fechado
+        // (Natal) também não conta — senão a semana do Natal ficava só com Natal + domingo e todo
+        // mundo trabalhando segunda a quinta inteira.
+        const dfLoja=!!loja.domingoFechado&&fora===null;
         const parcial=sem.dias.length<7&&fora===null;
-        const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])&&!(parcial&&loja.domingoFechado&&d.dow===0)).length+(fora||0);
+        const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])&&!(dfLoja&&(d.dow===0||d.ferFechado))).length+(fora||0);
         // semana incompleta: a folga é um extra de alívio (1, igual já era antes), não a
         // obrigação cheia de 2 — por isso o alvo aqui é "mais 1", não "necessario".
-        const alvo=fora!==null?2:(completa?necessario:jaTem+1);
+        const alvo=fora!==null?2:(dfLoja?(completa?1:jaTem+1):(completa?necessario:jaTem+1));
         let faltam=alvo-jaTem;
         for(let n=0;n<faltam;n++){
           let best=null,bs=Infinity;
@@ -871,7 +875,7 @@ function gerarCore(per){
           // furar a cobertura mínima só para aliviar uma sequência (por isso só na cheia).
           // Semana cortada de loja fechada aos domingos: a folga livre extra respeita a cobertura (se só
           // sobra 1 dia possível pra todo mundo, não deixa a loja vazia — vira aviso na validação).
-          if(best&&((comp&&!(parcial&&loja.domingoFechado))||!quebraCobertura(loja,E,cs,best,c))) E[c.id][best.iso].s='F';
+          if(best&&((comp&&!(dfLoja&&(parcial||sem.dias.some(d=>d.ferFechado))))||!quebraCobertura(loja,E,cs,best,c))) E[c.id][best.iso].s='F';
           else break;
         }
       }
@@ -987,8 +991,11 @@ function validar(){
         if(sem.dias.length<4||sem.dias.some(d=>row[d.iso].s==='V')||c.folgaFimDeSemana) continue;
         // Regime 5x2 (23/11): semana cheia (7 dias) precisa de 2 folgas semanais; semana
         // na borda do mês (4-6 dias visíveis) precisa de pelo menos 1.
-        const necessario=sem.dias.length>=7?2:1;
-        const temFolgas=sem.dias.filter(d=>row[d.iso].s==='F'&&!(loja.domingoFechado&&sem.dias.length<7&&d.dow===0)).length;
+        // Loja fechada aos domingos (16/12): domingo e feriado fechado não contam; a semana precisa
+        // de 1 folga livre (segunda a quinta).
+        const df=!!loja.domingoFechado;
+        const necessario=df?1:(sem.dias.length>=7?2:1);
+        const temFolgas=sem.dias.filter(d=>row[d.iso].s==='F'&&!(df&&(d.dow===0||d.ferFechado))).length;
         if(temFolgas<necessario){ info.err++; sem.dias.forEach(d=>{ if(trabalha(row[d.iso])) r.cel[c.id+'|'+d.iso]='warn'; });
           L.push({n:'e',k:'reg',t:`${c.nome}: semana de ${fmtD(sem.dias[0].iso)} com ${temFolgas} de ${necessario} folga(s) semanal(is).`}); }
       }
