@@ -1475,6 +1475,11 @@ function doGerar(semTeste,perForcado){
   if(leitor) return;
   const per=perForcado!==undefined?perForcado:lerPeriodo();
   if(per===false) return;
+  // Continuidade (16/12): a geração lê o dia anterior ao início (domingo trabalhado, dias seguidos,
+  // folga do dia seguinte) da escala já gerada. Se o dia anterior cai em OUTRO mês e esse mês não
+  // tem escala até lá, avisa antes de gerar.
+  { const ini=per?per.ini:state.mes+'-01', ant=diaAnterior(ini);
+    if(ant.slice(0,7)!==state.mes&&!state.colabs.some(c=>celulaHistorica(c.id,ant))&&!confirm('Não existe escala gerada para '+fmtD(ant)+' ('+ant.slice(0,7).split('-').reverse().join('/')+'). Sem ela, o sistema não sabe quem trabalhou no domingo ou nos últimos dias do mês anterior e pode repetir sequências. O ideal é gerar o mês anterior antes. Gerar assim mesmo?')) return; }
   if(per){
     if(state.escalas[state.mes]&&!confirm('Vai gerar uma escala NOVA só de '+fmtD(per.ini)+' a '+fmtD(per.fim)+'. O que já estava gerado neste mês (inclusive ajustes manuais e os outros dias) será descartado. Continuar?')) return;
   } else if(state.escalas[state.mes]&&!confirm('Gerar de novo substitui a escala atual deste mês, incluindo os ajustes manuais. Continuar?')) return;
