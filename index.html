@@ -843,6 +843,11 @@ function gerarCore(per){
         if(!per) return null; const out=[];
         for(let k=0;k<7;k++){ const iso=isoDeEpoch(sem.wk+k); if(!sem.dias.some(d=>d.iso===iso)) out.push(iso); }
         if(!out.length) return null;
+        // Só conta dias de ANTES do período (mês anterior): dias depois do fim (ex.: janeiro já
+        // gerado) não entram — a semana cortada no fim do período segue a regra de borda (1 folga
+        // livre), senão a escala de janeiro apagava a folga da semana do dia 28 (16/12). Loja
+        // fechada aos domingos também não usa isso (tem regra própria de folga livre).
+        if(loja.domingoFechado||out.some(iso=>iso>sem.dias[sem.dias.length-1].iso)) return null;
         let f=0; for(const iso of out){ const cel=celulaHistorica(c.id,iso); if(!cel) return null; if(ehFolga(cel)) f++; }
         return f;
       };
