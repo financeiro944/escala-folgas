@@ -453,7 +453,7 @@ const especial=d=>d.dow===0||d.fer;
 // Semana seguinte à de início do 5x2 (16/12): quem folgou no domingo da semana de início (equipe
 // reduzida) já levou uma folga ali — nessa semana ganha só 1 folga de dia útil, entre terça e quinta.
 function folgaTerQui(loja,semDias,getCel){
-  if(!loja.inicio5x2||!semDias.length||semDias[0].dow!==1) return false;
+  if(!loja.inicio5x2||loja.domingoFechado||!semDias.length||semDias[0].dow!==1) return false; // Saara fecha domingo: segue a folga livre de segunda a quinta
   const ini=loja.inicio5x2, dowIni=new Date(ini+'T12:00:00Z').getUTCDay(), monIni=epochDay(ini)-((dowIni+6)%7);
   if(epochDay(semDias[0].iso)!==monIni+7) return false;
   const cel=getCel(isoDeEpoch(epochDay(semDias[0].iso)-1)); return !!cel&&cel.s==='F';
@@ -1584,7 +1584,7 @@ async function entrar(email,senha){
     state = remoto || defaultState();
     state.feriadoEquipe = state.feriadoEquipe || {};
     state.periodos = state.periodos || {};
-    { const barra=state.lojas.find(l=>l.id==='barra'); if(barra&&!barra.inicio5x2) barra.inicio5x2='2026-12-16'; } // 16/12: início do 5x2 na Cores da Barra
+    state.lojas.forEach(l=>{ if(!l.inicio5x2) l.inicio5x2='2026-12-16'; }); // 16/12: início do 5x2 em todas as lojas
     // Migração (23/11): feriados eram só uma lista de datas (string); agora cada um também
     // diz se a loja fecha nesse dia (Natal) ou funciona com equipe reduzida (os demais).
     state.feriados = (state.feriados||[]).map(f=>typeof f==='string'?{data:f,fechado:f.slice(5)==='12-25'}:f)
