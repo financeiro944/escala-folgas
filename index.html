@@ -446,6 +446,10 @@ function diasVisiveis(){ const p=state.periodos&&state.periodos[state.mes]; retu
 function celulaHistorica(colabId,iso){ const E=state.escalas[iso.slice(0,7)]; return (E&&E[colabId])?E[colabId][iso]:null; }
 function trabalhouHistorico(colabId,iso){ const cel=celulaHistorica(colabId,iso); return cel?trabalha(cel):false; }
 const especial=d=>d.dow===0||d.fer;
+// Início do 5x2 por loja (16/12, só Cores da Barra por enquanto): loja.inicio5x2 = 'AAAA-MM-DD'.
+// Nos 5 primeiros dias do regime ninguém ganha folga livre (só tem direito depois de completar os 5
+// dias de jornada); domingo de equipe reduzida e a segunda seguinte (quem trabalhou domingo) seguem.
+const bloqueada5x2=(loja,d)=>!!loja.inicio5x2&&d.iso>=loja.inicio5x2&&d.iso<isoDeEpoch(epochDay(loja.inicio5x2)+5);
 // Folga normal (semanal ou troca de dia) não pode cair em domingo (regra própria), feriado
 // (idem) nem sexta/sábado (24/11 — turno sempre completo nesses dois dias, pedido do Stênio).
 const proibidaFolga=d=>d.dow===0||d.dow===5||d.dow===6||d.fer;
@@ -873,7 +877,7 @@ function gerarCore(per){
         let f=0; for(const iso of out){ const cel=celulaHistorica(c.id,iso); if(!cel) return null; if(ehFolga(cel)) f++; }
         return f;
       };
-      const urg=c=>{ let m=Infinity; for(const d of sem.dias){ if(proibidaFolga(d)||E[c.id][d.iso].s!=='T') continue; const {b,a}=sequencia(E[c.id],dias,dias.indexOf(d)); m=Math.min(m,Math.max(0,b-4)+Math.max(0,a-4)); } return m===Infinity?0:m; };
+      const urg=c=>{ let m=Infinity; for(const d of sem.dias){ if(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T') continue; const {b,a}=sequencia(E[c.id],dias,dias.indexOf(d)); m=Math.min(m,Math.max(0,b-4)+Math.max(0,a-4)); } return m===Infinity?0:m; };
       const ordSem=[...ord].sort((x,y)=>urg(y)-urg(x)||Math.random()-0.5);
       for(const c of ordSem){
         if(sem.dias.some(d=>E[c.id][d.iso].s==='V')) continue;
@@ -897,7 +901,7 @@ function gerarCore(per){
         let faltam=alvo-jaTem;
         for(let n=0;n<faltam;n++){
           let best=null,bs=Infinity;
-          for(const d of sem.dias){ if(proibidaFolga(d)||E[c.id][d.iso].s!=='T') continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
+          for(const d of sem.dias){ if(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T') continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
           // na semana incompleta a folga é um extra, não obrigação legal: não vale a pena
           // furar a cobertura mínima só para aliviar uma sequência (por isso só na cheia).
           // Semana cortada de loja fechada aos domingos: a folga livre extra respeita a cobertura (se só
@@ -923,7 +927,7 @@ function gerarCore(per){
           for(const pessoa of candidatas){
             let melhor=null,bs=Infinity;
             for(const d2 of sem.dias){
-              if(d2.iso===d.iso||proibidaFolga(d2)) continue;
+              if(d2.iso===d.iso||proibidaFolga(d2)||bloqueada5x2(loja,d2)) continue;
               if(E[pessoa.id][d2.iso].s!=='T') continue;
               if(quebraCobertura(loja,E,cs,d2,pessoa)) continue;
               // Não pode trocar a folga de alguém pra um dia em que o parceiro do par
@@ -1016,6 +1020,7 @@ function validar(){
         // semanal, mesmo em semana de borda do mês sem sábado/domingo dentro do mês — não
         // precisa (nem pode) ganhar folga extra durante a semana pra "completar" a conta.
         if(sem.dias.length<4||sem.dias.some(d=>row[d.iso].s==='V')||c.folgaFimDeSemana) continue;
+        if(sem.dias.some(d=>bloqueada5x2(loja,d))) continue; // semana de início do 5x2: só folga depois dos 5 dias
         // Regime 5x2 (23/11): semana cheia (7 dias) precisa de 2 folgas semanais; semana
         // na borda do mês (4-6 dias visíveis) precisa de pelo menos 1.
         // Loja fechada aos domingos (16/12): domingo e feriado fechado não contam; a semana precisa
@@ -1563,6 +1568,7 @@ async function entrar(email,senha){
     state = remoto || defaultState();
     state.feriadoEquipe = state.feriadoEquipe || {};
     state.periodos = state.periodos || {};
+    { const barra=state.lojas.find(l=>l.id==='barra'); if(barra&&!barra.inicio5x2) barra.inicio5x2='2026-12-16'; } // 16/12: início do 5x2 na Cores da Barra
     // Migração (23/11): feriados eram só uma lista de datas (string); agora cada um também
     // diz se a loja fecha nesse dia (Natal) ou funciona com equipe reduzida (os demais).
     state.feriados = (state.feriados||[]).map(f=>typeof f==='string'?{data:f,fechado:f.slice(5)==='12-25'}:f)
