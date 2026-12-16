@@ -1034,7 +1034,13 @@ function validar(){
       // Dua (Vanicélia, licença maternidade): ela não devia contar como "folga indevida" só
       // por estar afastada numa sexta/sábado, isso não é uma escolha de folga normal.
       dias.forEach(d=>{
-        if((d.dow===5||(d.dow===6&&!c.folgaFimDeSemana))&&!d.fer&&row[d.iso].s!=='V'&&ehFolga(row[d.iso])){
+        // Exceção (16/12, decisão do Stênio): a folga obrigatória do dia seguinte a domingo/feriado de
+        // equipe reduzida trabalhado VALE mais que "sexta/sábado completo" — não é erro.
+        const antIso=diaAnterior(d.iso), infoAntDia=infoFeriado(antIso);
+        const gatAnt=parseISO(antIso).getUTCDay()===0||(infoAntDia&&!infoAntDia.fechado);
+        const celAnt=row[antIso]||celulaHistorica(c.id,antIso);
+        const folgaObrigatoria=gatAnt&&celAnt&&celAnt.s!=='V'&&trabalha(celAnt);
+        if((d.dow===5||(d.dow===6&&!c.folgaFimDeSemana))&&!d.fer&&!folgaObrigatoria&&row[d.iso].s!=='V'&&ehFolga(row[d.iso])){
           info.err++; r.cel[c.id+'|'+d.iso]='err';
           L.push({n:'e',k:'reg',t:`${c.nome}: folga em ${fmtD(d.iso)} (${WDL[d.dow]}) — turno tem que estar completo sexta e sábado.`});
         }
