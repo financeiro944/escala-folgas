@@ -422,6 +422,8 @@ function temEquipeFeriado(iso){ const eq=state&&state.feriadoEquipe&&state.feria
 function infoFeriado(iso){
   const ano=+iso.slice(0,4);
   if(iso===diaDoComerciario(ano)) return {fechado:true,computado:true};
+  // 1º de janeiro (16/12, pedido do Stênio): loja totalmente fechada, todo mundo de folga, em todas as lojas.
+  if(iso.slice(5)==='01-01') return {fechado:true,computado:true};
   const f=(state.feriados||[]).find(x=>x.data===iso);
   return f?{fechado:!!f.fechado,computado:false}:null;
 }
@@ -637,8 +639,10 @@ function gerarCore(per){
     // Variação a cada geração (15/12): a fase inicial do revezamento de domingo também sorteia
     // o lado (quem começa trabalhando); o resto da lógica (pares, equilíbrio, histórico do mês
     // anterior) corrige o que precisar, igual antes.
-    const giraFase=Math.random()<0.5?1:0;
-    const fase={}; ordDomingo.forEach((c,i)=>fase[c.id]=(i%2)^giraFase);
+    // (REVERTIDO 16/12: o sorteio quebrava a continuidade do domingo entre um mês/período e o
+    // seguinte — quem trabalhou 27/12 podia cair de novo em 03/01 e o dia ficava sem equipe. A
+    // fase volta a ser fixa; a variação a cada geração fica só nas folgas de semana.)
+    const fase={}; ordDomingo.forEach((c,i)=>fase[c.id]=i%2);
     // Escalona a fase entre quem cobre o mesmo papel (24/11): sem isso, duas pessoas que se
     // cobrem (os 2 caixas do turno, os 2 vendedores, gerente+VR) podem calhar de cair na
     // mesma fase e sempre folgar juntas no domingo (e, por tabela, sempre precisar da mesma
@@ -1555,7 +1559,8 @@ async function entrar(email,senha){
     state.periodos = state.periodos || {};
     // Migração (23/11): feriados eram só uma lista de datas (string); agora cada um também
     // diz se a loja fecha nesse dia (Natal) ou funciona com equipe reduzida (os demais).
-    state.feriados = (state.feriados||[]).map(f=>typeof f==='string'?{data:f,fechado:f.slice(5)==='12-25'}:f);
+    state.feriados = (state.feriados||[]).map(f=>typeof f==='string'?{data:f,fechado:f.slice(5)==='12-25'}:f)
+      .map(f=>f.data.slice(5)==='01-01'?Object.assign({},f,{fechado:true}):f); // 1º de janeiro: loja fechada
     salvarLogin({email,senha});
     if(!leitor){ try{ localStorage.setItem(LS_KEY,JSON.stringify(state)); }catch(e){} }
     ui.loja = state.lojas[0] ? state.lojas[0].id : null;
