@@ -1733,21 +1733,32 @@ function exportarExcel(){
 }
 // Arquivo HTML da escala de UMA loja (17/12): página sozinha, sem script, só leitura — pra mandar
 // por WhatsApp/e-mail pra quem só precisa ver a escala da própria loja.
+// Arquivo HTML da escala de UMA loja (17/12, refeito no mesmo dia a pedido do Stênio: tem que ficar
+// IGUAL à tela). Copia a legenda e a grade que estão na tela agora (#main) junto com o CSS do próprio
+// app, numa página sozinha, sem script, só leitura — pra mandar por WhatsApp/e-mail.
 function htmlEscalaParaEnviar(loja,quando){
-  const h=tabelaEscala(loja); if(!h) return null;
+  const main=document.getElementById('main');
+  const grade=main&&main.querySelector('.grid-wrap'); if(!grade) return null;
+  const leg=main.querySelector('.legend');
   const [y,m]=state.mes.split('-').map(Number);
   const e2=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const dt=quando.toLocaleDateString('pt-BR')+' às '+quando.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
-  const chip=(bg,fg,t,txt)=>`<span style="display:inline-flex;align-items:center;gap:6px;margin:0 14px 6px 0"><b style="display:inline-block;min-width:22px;text-align:center;padding:2px 4px;border-radius:4px;background:${bg};color:${fg}">${t}</b>${txt}</span>`;
-  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n');
+  let legHTML='';
+  if(leg){ const c=leg.cloneNode(true); [...c.children].forEach(sp=>{ if(/Toque em um dia/.test(sp.textContent)) sp.remove(); }); legHTML=c.outerHTML; }
+  const g=grade.cloneNode(true);
+  g.querySelectorAll('[data-act]').forEach(x=>x.removeAttribute('data-act'));
+  return `<!DOCTYPE html><html lang="pt-BR" data-theme="light"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Escala ${e2(loja.nome)} - ${MESES[m-1]} ${y}</title>
-<style>body{font-family:Arial,Helvetica,sans-serif;margin:16px;color:#1d252c}h1{font-size:20px;margin:0 0 4px;color:#c8102e}.sub{color:#5d6973;font-size:13px;margin:0 0 12px}
-.wrap{overflow-x:auto;border:1px solid #d5dbdf;border-radius:6px}table{font-size:12px!important}td.nm,th:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:150px}
-.leg{font-size:12px;margin:0 0 10px}@media print{.wrap{overflow:visible;border:0}body{margin:6mm}}</style></head><body>
-<h1>Escala de folgas — ${e2(loja.nome)}</h1>
-<p class="sub">${MESES[m-1]} de ${y} · versão salva em ${dt} · nome verde = turno 1, azul = turno 2</p>
-<div class="leg">${chip('#dcf1e4','#257446','T','Trabalha')}${chip('#c8102e','#fff','F','Folga')}${chip('#f5c518','#3a2f00','F','Folga em feriado')}${chip('#dbe8ff','#1d4ed8','F','Folga não concedida (trabalha)')}${chip('#1d4ed8','#fff','F','Folga de compensação')}${chip('#e4e8eb','#7b858d','Fér','Férias/afastamento')}</div>
-<div class="wrap">${h}</div></body></html>`;
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&display=swap" rel="stylesheet">
+<style>${css}
+body{ margin:0; } .wrap{ max-width:none; } .grid *{ cursor:default !important; }
+.cabec h1{ margin:0 0 4px; font-size:22px; color:var(--red); } .cabec p{ margin:0 0 12px; color:var(--muted); font-size:13px; }
+</style></head><body><div class="wrap"><main class="panel">
+<div class="cabec"><h1>Escala de folgas — ${e2(loja.nome)}</h1><p>${MESES[m-1]} de ${y} · versão salva em ${dt}</p></div>
+${legHTML}${g.outerHTML}
+</main></div></body></html>`;
 }
 function baixarArquivo(nome,conteudo,tipo){
   const blob=new Blob([conteudo],{type:tipo});
