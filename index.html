@@ -526,6 +526,11 @@ function emFerias(c,iso){return (c.ferias||[]).some(([a,b])=>iso>=a&&iso<=b);}
 // D (17/12): folga do revezamento A/B que NÃO é concedida em dezembro — a pessoa trabalha
 // (conta como presente), aparece como F azul e é compensada em janeiro. K: folga de compensação
 // em janeiro (F azul, é folga de verdade).
+// Folga do revezamento de domingo/segunda (17/12): a folga obrigatória do dia seguinte a um domingo
+// (ou feriado de equipe reduzida) trabalhado. Não entra na coluna Folgas 5X2.
+function folgaPosDomingo(c,row,d){ const ant=diaAnterior(d.iso), info=infoFeriado(ant);
+  if(!(parseISO(ant).getUTCDay()===0||(info&&!info.fechado))) return false;
+  const x=row[ant]||celulaHistorica(c.id,ant); return !!x&&x.s!=='V'&&trabalha(x); }
 const trabalha=x=>x.s==='T'||x.s==='P'||x.s==='D';
 const ehFolga=x=>x.s==='F'||x.s==='C'||x.s==='V'||x.s==='K';
 function fmtH(min){ if(!min) return '0h'; const s=min<0?'−':''; min=Math.abs(min); const h=Math.floor(min/60),m=min%60; return s+h+'h'+(m?pad(m):''); }
@@ -1303,7 +1308,7 @@ function viewEscala(v){
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C'||row[d.iso].s==='K'||row[d.iso].s==='D')).length; // D: folga 5x2 não concedida (azul) também conta // só folga do 5x2 (sem domingo e sem feriado)
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&['F','C','K','D'].includes(row[d.iso].s)&&!folgaPosDomingo(c,row,d)).length; // 5x2 = fora do revezamento domingo/segunda (D azul conta) // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td class="tot">${totTrab}</td><td class="tot">${totFolga}</td><td class="tot">${totFolgaDom}</td>`;
     h+='</tr>';
@@ -1677,7 +1682,7 @@ function exportarExcel(){
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C'||row[d.iso].s==='K'||row[d.iso].s==='D')).length; // D: folga 5x2 não concedida (azul) também conta // só folga do 5x2 (sem domingo e sem feriado)
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&['F','C','K','D'].includes(row[d.iso].s)&&!folgaPosDomingo(c,row,d)).length; // 5x2 = fora do revezamento domingo/segunda (D azul conta) // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td align="center" style="font-weight:bold">${totTrab}</td><td align="center" style="font-weight:bold">${totFolga}</td><td align="center" style="font-weight:bold">${totFolgaDom}</td></tr>`;
   }
