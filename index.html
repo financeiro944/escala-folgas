@@ -471,8 +471,14 @@ const MODELO_EQUIPES_PADRAO={ini:'2026-12-20',fim:'2027-01-02',
   // Dezembro (17/12): essas folgas do revezamento não são concedidas (a pessoa trabalha, F azul) e
   // voltam em janeiro, 1 em cada quinzena (segunda a sexta, respeitando a cobertura).
   diasDevidos:['2026-12-22','2026-12-23','2026-12-29','2026-12-30'],
-  compensar:[{ini:'2027-01-01',fim:'2027-01-15'},{ini:'2027-01-16',fim:'2027-01-31'}]};
-const cfgModelo=loja=>Object.assign({},MODELO_EQUIPES_PADRAO,loja.modeloEquipes||{});
+  // Janeiro (17/12, tarde): a Equipe A recebe a folga de compensação na 1ª e na 3ª semana, a
+  // Equipe B na 2ª e na 4ª (segunda a sexta). Dentro da semana, cada pessoa da equipe num dia
+  // diferente; nunca colada em outra folga (folga casada) e nunca furando a cobertura mínima.
+  compensarEquipes:{A:[{ini:'2027-01-04',fim:'2027-01-08'},{ini:'2027-01-18',fim:'2027-01-22'}],
+                    B:[{ini:'2027-01-11',fim:'2027-01-15'},{ini:'2027-01-25',fim:'2027-01-29'}]}};
+// (o campo antigo "compensar", por quinzena, ficou sem uso — compensarEquipes sempre vem do padrão)
+const cfgModelo=loja=>Object.assign({},MODELO_EQUIPES_PADRAO,loja.modeloEquipes||{},{compensarEquipes:(loja.modeloEquipes&&loja.modeloEquipes.compensarEquipes)||MODELO_EQUIPES_PADRAO.compensarEquipes});
+const janelasCompensacao=(loja,c)=>{ const eq=equipeDoColab(loja,c); return eq?(cfgModelo(loja).compensarEquipes[eq]||[]):[]; };
 function folgasDevidas(loja,c){ return cfgModelo(loja).diasDevidos.filter(iso=>!emFerias(c,iso)&&estadoModeloEquipes(loja,c,{iso,dow:parseISO(iso).getUTCDay()})==='F').length; }
 function equipeDoColab(loja,c){ return loja&&loja.modeloEquipes&&(c.equipe==='A'||c.equipe==='B')?c.equipe:null; }
 function noModeloEquipes(loja,iso){ const m=loja&&loja.modeloEquipes; return !!m&&iso>=m.ini&&iso<=m.fim; }
@@ -1004,15 +1010,27 @@ function gerarCore(per){
     // Compensação das folgas de dezembro não concedidas (17/12, revezamento A/B): 1 folga em cada
     // janela (1ª e 2ª quinzena de janeiro), de segunda a SEXTA (sexta liberada só pra isso), fora
     // de feriado, no dia que menos pesa na cobertura (mesma pontuação da folga semanal).
-    if(loja.modeloEquipes){ const m=cfgModelo(loja);
-      m.compensar.forEach((jan,idx)=>{
-        const dJan=dias.filter(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&d.dow>=1&&d.dow<=5&&!d.fer&&!bloqueada5x2(loja,d)); if(!dJan.length) return;
-        [...cs].sort(()=>Math.random()-0.5).forEach(c=>{
-          if(!equipeDoColab(loja,c)||idx>=folgasDevidas(loja,c)) return;
-          if(dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) return;
-          let best=null,bs=Infinity;
-          for(const d of dJan){ if(E[c.id][d.iso].s!=='T'||protegidas.has(c.id+'|'+d.iso)) continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
-          if(best) E[c.id][best.iso].s='K';
+    if(loja.modeloEquipes){
+      const celDe=(c,iso)=>E[c.id][iso]||celulaHistorica(c.id,iso);
+      // folga casada: o dia antes ou o dia depois já é folga (domingo, semanal, feriado, outra K)
+      const casada=(c,d)=>[diaAnterior(d.iso),diaMenos(d.iso,-1)].some(iso=>{ const x=celDe(c,iso); return x&&x.s!=='V'&&ehFolga(x); });
+      ['A','B'].forEach(eq=>{
+        const janelas=cfgModelo(loja).compensarEquipes[eq]||[];
+        janelas.forEach((jan,idx)=>{
+          const dJan=dias.filter(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&d.dow>=1&&d.dow<=5&&!d.fer&&!bloqueada5x2(loja,d)); if(!dJan.length) return;
+          const membros=cs.filter(c=>equipeDoColab(loja,c)===eq&&idx<folgasDevidas(loja,c)&&!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K'));
+          const possiveis=c=>dJan.filter(d=>E[c.id][d.iso].s==='T'&&!protegidas.has(c.id+'|'+d.iso)&&!casada(c,d)&&!quebraCobertura(loja,E,cs,d,c));
+          // quem tem menos dias possíveis escolhe primeiro (senão sobra só dia ruim pra ele)
+          membros.sort((x,y)=>possiveis(x).length-possiveis(y).length||Math.random()-0.5).forEach(c=>{
+            let best=null,bs=Infinity;
+            for(const d of possiveis(c)){
+              // "trabalhou um, folgou o outro": espalha a equipe pelos dias da semana
+              const jaNoDia=membros.filter(o=>o!==c&&E[o.id][d.iso].s==='K').length;
+              const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir)+jaNoDia*300;
+              if(sc<bs){bs=sc;best=d;}
+            }
+            if(best) E[c.id][best.iso].s='K';
+          });
         });
       });
     }
@@ -1186,11 +1204,12 @@ function validar(){
       const ger=cs.find(c=>papelDe(c.funcao)==='gerente');
       if(ger&&equipeDoColab(loja,ger)) cs.filter(c=>c.vr&&c!==ger&&c.equipe===ger.equipe).forEach(v=>L.push({n:'w',k:'reg',t:`Revezamento A/B: ${v.nome} (VR) está na mesma equipe da gerente — as duas folgam nos mesmos dias.`}));
     }
-    if(loja.modeloEquipes){ const m=cfgModelo(loja);
-      m.compensar.forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)) return;
-        cs.filter(c=>equipeDoColab(loja,c)&&idx<folgasDevidas(loja,c)&&!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K'))
-          .forEach(c=>L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)}.`}));
-      });
+    if(loja.modeloEquipes){
+      cs.forEach(c=>janelasCompensacao(loja,c).forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)||idx>=folgasDevidas(loja,c)) return;
+        if(!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)} (não achou dia sem folga casada e sem furar o mínimo).`});
+      }));
+      cs.forEach(c=>dias.forEach(d=>{ if(E[c.id][d.iso].s!=='K') return; const viz=[diaAnterior(d.iso),diaMenos(d.iso,-1)].map(iso=>E[c.id][iso]||celulaHistorica(c.id,iso));
+        if(viz.some(x=>x&&x.s!=='V'&&ehFolga(x))) L.push({n:'w',k:'reg',t:`${c.nome}: folga de compensação em ${fmtD(d.iso)} colada em outra folga (folga casada).`}); }));
     }
     // VR e gerente (24/11): não têm mais uma checagem dedicada aqui — a regra de cobertura
     // "gerente" (quando configurada como janela 'geral') já conta a VR via papelBateOuVR() e
@@ -1559,7 +1578,7 @@ function secaoEquipesAB(loja,cs){
   let h='<div class="cov-grupo" style="margin:10px 0"><h3>Revezamento Equipe A / Equipe B</h3>';
   if(!loja.modeloEquipes) return h+`<p class="muted">Modelo de dezembro/janeiro: cada equipe tem gente dos dois turnos e elas se revezam de domingo a quarta.</p><button class="btn" data-act="modeloEquipesOn" data-l="${loja.id}">Ativar nesta loja (${fmtD(MODELO_EQUIPES_PADRAO.ini)} a ${fmtD(MODELO_EQUIPES_PADRAO.fim)})</button></div>`;
   const m=loja.modeloEquipes;
-  h+=`<p class="muted">De ${fmtD(m.ini)} a ${fmtD(m.fim)}: na 1ª semana a Equipe A trabalha domingo, folga segunda, trabalha terça e folga quarta; a Equipe B faz o contrário. Na semana seguinte inverte. Quinta a sábado todo mundo trabalha. As folgas de ${cfgModelo(loja).diasDevidos.map(fmtD).join(', ')} não são concedidas (a pessoa trabalha, F azul claro) e voltam em janeiro, 1 em cada quinzena (F azul). Depois de ${fmtD(m.fim)} volta o roteiro normal. Gere a escala de novo depois de mudar as equipes.</p>`;
+  h+=`<p class="muted">De ${fmtD(m.ini)} a ${fmtD(m.fim)}: na 1ª semana a Equipe A trabalha domingo, folga segunda, trabalha terça e folga quarta; a Equipe B faz o contrário. Na semana seguinte inverte. Quinta a sábado todo mundo trabalha. As folgas de ${cfgModelo(loja).diasDevidos.map(fmtD).join(', ')} não são concedidas (a pessoa trabalha, F azul claro) e voltam em janeiro (F azul): Equipe A na 1ª e 3ª semana, Equipe B na 2ª e 4ª, cada pessoa num dia diferente, sem folga casada e sem furar o mínimo. Depois de ${fmtD(m.fim)} volta o roteiro normal. Gere a escala de novo depois de mudar as equipes.</p>`;
   const reais=cs.filter(c=>!ehTeste(c)); const grupos={};
   reais.forEach(c=>{ const k=papelDe(c.funcao)+'|'+c.turno; const g=grupos[k]=grupos[k]||{nome:c.funcao+' — turno '+c.turno,A:0,B:0,sem:0}; if(c.equipe==='A')g.A++; else if(c.equipe==='B')g.B++; else g.sem++; });
   const tot=t=>reais.filter(c=>c.equipe===t).length, sem=reais.filter(c=>c.equipe!=='A'&&c.equipe!=='B').length;
