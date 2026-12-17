@@ -575,7 +575,19 @@ function turnoDoDia(c,d){
 }
 function contarRegra(E,cs,d,regra){ return cs.filter(o=>E[o.id]&&trabalha(E[o.id][d.iso])&&janelaIncluiTurno(regra.janela,turnoDoDia(o,d))&&papelBateOuVR(regra,o)).length; }
 function regrasQueContam(loja,d,c){ return regrasDoDia(loja,d).filter(regra=>janelaIncluiTurno(regra.janela,turnoDoDia(c,d))&&papelBateOuVR(regra,c)); }
-function quebraCobertura(loja,E,cs,d,c){ return regrasQueContam(loja,d,c).some(regra=>(contarRegra(E,cs,d,regra)-1)<regra.min); }
+function quebraCobertura(loja,E,cs,d,c){ return regrasQueContam(loja,d,c).some(regra=>(contarRegra(E,cs,d,regra)-1)<regra.min&&!(loja.domingoFechado&&regraImpossivel(cs,d,regra))); }
+// 17/12 (Saara): a regra nem com todo mundo trabalhando aguenta 1 folga dessa função — não serve pra barrar folga.
+function regraImpossivel(cs,d,regra){ const cheio={}; cs.forEach(o=>{ cheio[o.id]={[d.iso]:{s:'T',p:0}}; }); return contarRegra(cheio,cs,d,regra)-1<regra.min; }
+// Fim de ano em loja fechada aos domingos (17/12, Cores do Saara): loja.fimDeAno =
+//   {domingos:{iso:[colabIds]}, devidasIni, devidasFim, compensar:[{ini,fim},...]}
+// - nos domingos listados a loja abre só com essas pessoas;
+// - a segunda depois desse domingo NÃO é folga: trabalha (D azul) e compensa em janeiro;
+// - a folga semanal entre devidasIni e devidasFim também vira D (trabalha, compensa em janeiro);
+// - em janeiro: 1 folga de compensação (K) em cada janela de compensar, até o nº de D que a pessoa tem.
+const fimDeAno=loja=>(loja&&loja.domingoFechado&&loja.fimDeAno)||null;
+const domingoAberto=(loja,iso)=>{ const f=fimDeAno(loja); return !!(f&&f.domingos&&f.domingos[iso]); };
+function devidasFimDeAno(loja,c,celDe){ const f=fimDeAno(loja); if(!f) return 0; const ini=Object.keys(f.domingos||{}).sort()[0]||f.devidasIni; let n=0;
+  for(let iso=ini;iso<=f.devidasFim;iso=diaMenos(iso,-1)){ const x=celDe(iso); if(x&&x.s==='D') n++; } return n; }
 function rotuloRegra(regra){ const jan=regra.janela==='geral'?'loja':regra.janela==='turno1'?'turno 1':'turno 2'; return regra.papel==='_total'?jan:regra.papel+' ('+jan+')'; }
 // usada só pelo gerador de domingo (que precisa de 1 número só): a regra "geral + todo mundo" do domingo
 function minimoDomTotal(loja){ const r=(loja.cob.domingo||[]).find(x=>x.janela==='geral'&&x.papel==='_total'); return r?r.min:0; }
@@ -703,6 +715,8 @@ function gerarCore(per){
     // feito ANTES do resto (fase, pares etc.) pra essas folgas já contarem na distribuição
     // semanal normal.
     if(loja.domingoFechado) dias.forEach(d=>{ if(d.dow===0) cs.forEach(c=>{ if(E[c.id][d.iso].s==='T') E[c.id][d.iso].s='F'; }); });
+    // Domingo aberto de fim de ano (17/12, Saara): só a equipe escolhida trabalha.
+    if(fimDeAno(loja)) dias.forEach(d=>{ const eq=d.dow===0&&fimDeAno(loja).domingos&&fimDeAno(loja).domingos[d.iso]; if(eq) cs.forEach(c=>{ if(eq.includes(c.id)&&E[c.id][d.iso].s==='F') E[c.id][d.iso].s='T'; }); });
     // Domingo raro e sem fim de semana ficam fora do revezamento padrão de domingo (tratados à
     // parte, cada um do seu jeito — ver blocos próprios abaixo). Loja fechada aos domingos
     // também fica fora — já foi tratada acima, não tem revezamento nenhum pra fazer.
@@ -912,7 +926,7 @@ function gerarCore(per){
       if(!gatilho) return;
       const prox=dias[i+1];
       if(!prox||prox.fer) return; // sem dado do mês seguinte aqui, ou respeita a equipe escolhida pro feriado seguinte
-      cs.forEach(c=>{ if(E[c.id][prox.iso].s==='T'&&trabalha(E[c.id][d.iso])){ E[c.id][prox.iso].s='F'; protegidas.add(c.id+'|'+prox.iso); } });
+      cs.forEach(c=>{ if(E[c.id][prox.iso].s==='T'&&trabalha(E[c.id][d.iso])){ E[c.id][prox.iso].s=domingoAberto(loja,d.iso)?'D':'F'; protegidas.add(c.id+'|'+prox.iso); } });
     });
     // Histórico (23/11): se o ÚLTIMO dia do mês anterior foi um gatilho (domingo ou feriado
     // de equipe reduzida) e a pessoa trabalhou nele, o dia 1 deste mês precisa ser folga —
@@ -1043,6 +1057,22 @@ function gerarCore(per){
         }
       }
     }
+    // Compensação do fim de ano da loja fechada aos domingos (17/12, Saara): 1 K em cada janela,
+    // até o nº de folgas D que a pessoa ficou devendo em dezembro; segunda a sexta, sem folga casada.
+    if(fimDeAno(loja)&&fimDeAno(loja).compensar){
+      const celDe=(c,iso)=>E[c.id][iso]||celulaHistorica(c.id,iso);
+      const casada=(c,d)=>[diaAnterior(d.iso),diaMenos(d.iso,-1)].some(iso=>{ const x=celDe(c,iso); return x&&x.s!=='V'&&ehFolga(x); });
+      fimDeAno(loja).compensar.forEach((jan,idx)=>{
+        const dJan=dias.filter(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&d.dow>=1&&d.dow<=5&&!d.fer&&!bloqueada5x2(loja,d)); if(!dJan.length) return;
+        const membros=cs.filter(c=>idx<devidasFimDeAno(loja,c,iso=>celDe(c,iso))&&!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K'));
+        const possiveis=c=>dJan.filter(d=>E[c.id][d.iso].s==='T'&&!protegidas.has(c.id+'|'+d.iso)&&!casada(c,d)&&!quebraCobertura(loja,E,cs,d,c));
+        membros.sort((x,y)=>possiveis(x).length-possiveis(y).length||Math.random()-0.5).forEach(c=>{
+          let best=null,bs=Infinity;
+          for(const d of possiveis(c)){ const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir)+membros.filter(o=>o!==c&&E[o.id][d.iso].s==='K').length*300; if(sc<bs){bs=sc;best=d;} }
+          if(best) E[c.id][best.iso].s='K';
+        });
+      });
+    }
     // Compensação das folgas de dezembro não concedidas (17/12, revezamento A/B): 1 folga em cada
     // janela (1ª e 2ª quinzena de janeiro), de segunda a SEXTA (sexta liberada só pra isso), fora
     // de feriado, no dia que menos pesa na cobertura (mesma pontuação da folga semanal).
@@ -1117,6 +1147,7 @@ function gerarCore(per){
     }
     // Revezamento A/B (17/12): dentro do período do modelo, o dia de quem tem equipe é fixo
     // (ver estadoModeloEquipes). Feriado e férias ficam como a regra própria decidiu.
+    if(fimDeAno(loja)&&fimDeAno(loja).devidasIni) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='F'&&!d.fer&&d.dow!==0&&d.iso>=fimDeAno(loja).devidasIni&&d.iso<=fimDeAno(loja).devidasFim){ x.s='D'; x.p=0; } }));
     if(loja.modeloEquipes) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='V'||d.fer) return; const st=estadoModeloEquipes(loja,c,d); if(st){ x.s=(st==='F'&&cfgModelo(loja).diasDevidos.includes(d.iso))?'D':st; x.p=0; } }));
   }
   state.periodos=state.periodos||{};
@@ -1156,7 +1187,7 @@ function validar(){
         // de 1 folga livre (segunda a quinta).
         const df=!!loja.domingoFechado;
         const necessario=df?1:(folgaTerQui(loja,sem.dias,iso=>row[iso])?1:(sem.dias.length>=7?2:1));
-        const temFolgas=sem.dias.filter(d=>row[d.iso].s==='F'&&!d.fer&&!(df&&d.dow===0)).length; // folga em feriado NÃO é folga 5x2
+        const temFolgas=sem.dias.filter(d=>(row[d.iso].s==='F'||(df&&row[d.iso].s==='D'&&!folgaPosDomingo(c,row,d)))&&!d.fer&&!(df&&d.dow===0)).length; // folga em feriado NÃO é folga 5x2
         if(temFolgas<necessario){ info.err++; sem.dias.forEach(d=>{ if(trabalha(row[d.iso])) r.cel[c.id+'|'+d.iso]='warn'; });
           L.push({n:'e',k:'reg',t:`${c.nome}: semana de ${fmtD(sem.dias[0].iso)} com ${temFolgas} de ${necessario} folga(s) semanal(is).`}); }
       }
@@ -1202,7 +1233,7 @@ function validar(){
         const gatilho=d.dow===0||(d.fer&&!d.ferFechado&&!(loja.domingoFechado&&d.ferPendente));
         if(!gatilho) return;
         const prox=dias[i+1]; if(!prox) return;
-        if(row[d.iso].s!=='V'&&trabalha(row[d.iso])&&trabalha(row[prox.iso])){
+        if(row[d.iso].s!=='V'&&trabalha(row[d.iso])&&trabalha(row[prox.iso])&&!(row[prox.iso].s==='D'&&domingoAberto(loja,d.iso))){
           info.err++; r.cel[c.id+'|'+prox.iso]='err';
           L.push({n:'e',k:'reg',t:`${c.nome}: trabalhou em ${fmtD(d.iso)} mas não folgou no dia seguinte (${fmtD(prox.iso)}).`});
         }
@@ -1240,6 +1271,9 @@ function validar(){
       const ger=cs.find(c=>papelDe(c.funcao)==='gerente');
       if(ger&&equipeDoColab(loja,ger)) cs.filter(c=>c.vr&&c!==ger&&c.equipe===ger.equipe).forEach(v=>L.push({n:'w',k:'reg',t:`Revezamento A/B: ${v.nome} (VR) está na mesma equipe da gerente — as duas folgam nos mesmos dias.`}));
     }
+    if(fimDeAno(loja)&&fimDeAno(loja).compensar) cs.forEach(c=>fimDeAno(loja).compensar.forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)||idx>=devidasFimDeAno(loja,c,iso=>E[c.id][iso]||celulaHistorica(c.id,iso))) return;
+      if(!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)} (não achou dia sem folga casada e sem furar o mínimo).`});
+    }));
     if(loja.modeloEquipes){
       cs.forEach(c=>janelasCompensacao(loja,c).forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)||idx>=folgasDevidas(loja,c)) return;
         if(!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)} (não achou dia sem folga casada e sem furar o mínimo).`});
