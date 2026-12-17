@@ -926,7 +926,7 @@ function gerarCore(per){
       if(!gatilho) return;
       const prox=dias[i+1];
       if(!prox||prox.fer) return; // sem dado do mês seguinte aqui, ou respeita a equipe escolhida pro feriado seguinte
-      cs.forEach(c=>{ if(E[c.id][prox.iso].s==='T'&&trabalha(E[c.id][d.iso])){ E[c.id][prox.iso].s=domingoAberto(loja,d.iso)?'D':'F'; protegidas.add(c.id+'|'+prox.iso); } });
+      cs.forEach(c=>{ if(E[c.id][prox.iso].s==='T'&&trabalha(E[c.id][d.iso])){ E[c.id][prox.iso].s=(domingoAberto(loja,d.iso)&&fimDeAno(loja).segundaDevida)?'D':'F'; protegidas.add(c.id+'|'+prox.iso); } });
     });
     // Histórico (23/11): se o ÚLTIMO dia do mês anterior foi um gatilho (domingo ou feriado
     // de equipe reduzida) e a pessoa trabalhou nele, o dia 1 deste mês precisa ser folga —
@@ -991,7 +991,7 @@ function gerarCore(per){
         // mundo trabalhando segunda a quinta inteira.
         const dfLoja=!!loja.domingoFechado&&fora===null;
         const parcial=sem.dias.length<7&&fora===null;
-        const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])&&!d.fer&&!(dfLoja&&d.dow===0)).length+(fora||0); // folga em feriado NÃO é folga 5x2
+        const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])&&!d.fer&&!(dfLoja&&d.dow===0)&&!(dfLoja&&protegidas.has(c.id+'|'+d.iso))).length+(fora||0); // loja fechada aos domingos: a folga pós-domingo aberto não é a folga 5x2 (18/12) // folga em feriado NÃO é folga 5x2
         // semana incompleta: a folga é um extra de alívio (1, igual já era antes), não a
         // obrigação cheia de 2 — por isso o alvo aqui é "mais 1", não "necessario".
         const alvo=fora!==null?2:(dfLoja?(completa?1:jaTem+1):(completa?necessario:jaTem+1));
@@ -1062,6 +1062,11 @@ function gerarCore(per){
     if(fimDeAno(loja)&&fimDeAno(loja).compensar){
       const celDe=(c,iso)=>E[c.id][iso]||celulaHistorica(c.id,iso);
       const casada=(c,d)=>[diaAnterior(d.iso),diaMenos(d.iso,-1)].some(iso=>{ const x=celDe(c,iso); return x&&x.s!=='V'&&ehFolga(x); });
+      // 18/12 (Saara): folgas intercaladas — sorteia a ordem várias vezes e fica com a distribuição
+      // que deixar menos compensação colada em outra folga (e nenhuma faltando, se der).
+      let melhorK=null, melhorNota=Infinity;
+      for(let tent=0;tent<30&&melhorNota>0;tent++){
+      cs.forEach(c=>dias.forEach(d=>{ if(E[c.id][d.iso].s==='K'&&fimDeAno(loja).compensar.some(j=>d.iso>=j.ini&&d.iso<=j.fim)) E[c.id][d.iso].s='T'; }));
       fimDeAno(loja).compensar.forEach((jan,idx)=>{
         const dJan=dias.filter(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&d.dow>=1&&d.dow<=5&&!d.fer&&!bloqueada5x2(loja,d)); if(!dJan.length) return;
         const membros=cs.filter(c=>idx<devidasFimDeAno(loja,c,iso=>celDe(c,iso))&&!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K'));
@@ -1075,6 +1080,12 @@ function gerarCore(per){
           if(best) E[c.id][best.iso].s='K';
         });
       });
+      let nota=0; const ks=[];
+      cs.forEach(c=>{ const dev=devidasFimDeAno(loja,c,iso=>celDe(c,iso)); fimDeAno(loja).compensar.forEach((jan,idx)=>{ if(idx>=dev||!dias.some(d=>d.iso===jan.fim)) return; if(!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) nota+=100; });
+        dias.forEach(d=>{ if(E[c.id][d.iso].s==='K'){ ks.push([c.id,d.iso]); E[c.id][d.iso].s='T'; if(casada(c,d)) nota++; E[c.id][d.iso].s='K'; } }); });
+      if(nota<melhorNota){ melhorNota=nota; melhorK=ks; }
+      }
+      if(melhorK){ cs.forEach(c=>dias.forEach(d=>{ if(E[c.id][d.iso].s==='K'&&fimDeAno(loja).compensar.some(j=>d.iso>=j.ini&&d.iso<=j.fim)) E[c.id][d.iso].s='T'; })); melhorK.forEach(([id,iso])=>{ E[id][iso].s='K'; }); }
     }
     // Compensação das folgas de dezembro não concedidas (17/12, revezamento A/B): 1 folga em cada
     // janela (1ª e 2ª quinzena de janeiro), de segunda a SEXTA (sexta liberada só pra isso), fora
@@ -1150,7 +1161,7 @@ function gerarCore(per){
     }
     // Revezamento A/B (17/12): dentro do período do modelo, o dia de quem tem equipe é fixo
     // (ver estadoModeloEquipes). Feriado e férias ficam como a regra própria decidiu.
-    if(fimDeAno(loja)&&fimDeAno(loja).devidasIni) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='F'&&!d.fer&&d.dow!==0&&d.iso>=fimDeAno(loja).devidasIni&&d.iso<=fimDeAno(loja).devidasFim){ x.s='D'; x.p=0; } }));
+    if(fimDeAno(loja)&&fimDeAno(loja).devidasIni) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='F'&&!d.fer&&d.dow!==0&&!protegidas.has(c.id+'|'+d.iso)&&d.iso>=fimDeAno(loja).devidasIni&&d.iso<=fimDeAno(loja).devidasFim){ x.s='D'; x.p=0; } }));
     if(loja.modeloEquipes) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='V'||d.fer) return; const st=estadoModeloEquipes(loja,c,d); if(st){ x.s=(st==='F'&&cfgModelo(loja).diasDevidos.includes(d.iso))?'D':st; x.p=0; } }));
   }
   state.periodos=state.periodos||{};
@@ -1277,6 +1288,8 @@ function validar(){
     if(fimDeAno(loja)&&fimDeAno(loja).compensar) cs.forEach(c=>fimDeAno(loja).compensar.forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)||idx>=devidasFimDeAno(loja,c,iso=>E[c.id][iso]||celulaHistorica(c.id,iso))) return;
       if(!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)} (não achou dia sem folga casada e sem furar o mínimo).`});
     }));
+    if(fimDeAno(loja)&&fimDeAno(loja).compensar) cs.forEach(c=>dias.forEach(d=>{ if(E[c.id][d.iso].s!=='K') return; const viz=[diaAnterior(d.iso),diaMenos(d.iso,-1)].map(iso=>E[c.id][iso]||celulaHistorica(c.id,iso));
+      if(viz.some(x=>x&&x.s!=='V'&&ehFolga(x))) L.push({n:'w',k:'reg',t:`${c.nome}: folga de compensação em ${fmtD(d.iso)} colada em outra folga.`}); }));
     if(loja.modeloEquipes){
       cs.forEach(c=>janelasCompensacao(loja,c).forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)||idx>=folgasDevidas(loja,c)) return;
         if(!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)} (não achou dia sem folga casada e sem furar o mínimo).`});
