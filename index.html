@@ -1310,7 +1310,7 @@ function viewEscala(v){
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
     const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&['F','C','K','D'].includes(row[d.iso].s)&&!folgaPosDomingo(c,row,d)).length; // 5x2 = fora do revezamento domingo/segunda (D azul conta) // só folga do 5x2 (sem domingo e sem feriado)
-    const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
+    const totFolgaDom=dias.filter(d=>['F','C'].includes(row[d.iso].s)&&(d.dow===0||folgaPosDomingo(c,row,d))).length; // 17/12: folga do dia seguinte ao domingo trabalhado conta como folga de domingo
     h+=`<td class="tot">${totTrab}</td><td class="tot">${totFolga}</td><td class="tot">${totFolgaDom}</td>`;
     h+='</tr>';
   }
@@ -1684,7 +1684,7 @@ function exportarExcel(){
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
     const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&['F','C','K','D'].includes(row[d.iso].s)&&!folgaPosDomingo(c,row,d)).length; // 5x2 = fora do revezamento domingo/segunda (D azul conta) // só folga do 5x2 (sem domingo e sem feriado)
-    const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
+    const totFolgaDom=dias.filter(d=>['F','C'].includes(row[d.iso].s)&&(d.dow===0||folgaPosDomingo(c,row,d))).length; // 17/12: folga do dia seguinte ao domingo trabalhado conta como folga de domingo
     h+=`<td align="center" style="font-weight:bold">${totTrab}</td><td align="center" style="font-weight:bold">${totFolga}</td><td align="center" style="font-weight:bold">${totFolgaDom}</td></tr>`;
   }
   // Total por função, por dia (25/11) — mesma linha que já existe na tela.
