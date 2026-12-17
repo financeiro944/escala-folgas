@@ -1212,7 +1212,7 @@ function viewEscala(v){
   const csOrdenado=[...cs].sort((a,b)=>prioridadePapel(a)-prioridadePapel(b)||a.turno-b.turno||a.nome.localeCompare(b.nome));
   for(const c of csOrdenado){
     const inf=v.colab[c.id]||{err:0,warn:0};
-    h+=`<tr class="t${c.turno}"><td class="name${inf.err?' flag':''}"><span class="n">${esc(c.nome)}</span><span class="m"><span>${esc(c.funcao)}</span>${c.saldo>0?`<span class="bh">BH ${fmtH(c.saldo)}</span>`:''}</span></td>`;
+    h+=`<tr class="t${c.turno}"><td class="name${inf.err?' flag':''}"><span class="n">${esc(c.nome)}</span><span class="m"><span>${esc(c.funcao)}</span>${c.equipe?`<span class="bh" title="Equipe do revezamento A/B">Equipe ${c.equipe}</span>`:""}${c.saldo>0?`<span class="bh">BH ${fmtH(c.saldo)}</span>`:''}</span></td>`;
     for(const d of dias){
       const x=E[c.id][d.iso]; const cls=v.cel[c.id+'|'+d.iso]||'';
       const lab=x.s==='F'?'F':x.s==='C'?'C':x.s==='V'?'Fér':x.s==='P'?'−'+(x.p/60)+'h':x.s==='T'?'T':'';
@@ -1305,11 +1305,11 @@ function viewEquipes(){
     h+=`<section class="store"><div class="store-head"><h2>${esc(loja.nome)}</h2></div>
     <div class="cov-grupos">${grupoCob('semana','Segunda a sexta')}${grupoCob('sabado','Sábado')}${grupoCob('domingo','Domingo e feriado')}</div>
     ${secaoEquipesAB(loja,cs)}
-    <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>VR</th>${loja.modeloEquipes?'<th>Equipe</th>':''}<th>Turno</th><th>Sexo</th><th>Loja</th><th>Férias no período</th><th></th></tr></thead><tbody>`;
+    <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>VR</th><th>Equipe</th><th>Turno</th><th>Sexo</th><th>Loja</th><th>Férias no período</th><th></th></tr></thead><tbody>`;
     for(const c of cs){
       h+=`<tr><td><b>${esc(c.nome)}</b></td><td>${esc(c.funcao)}</td>
       <td><button class="btn${c.vr?' primary':''}" data-act="vr" data-c="${c.id}" title="Responsável pela loja quando a gerente não está — nunca folga no mesmo dia que ela">${c.vr?'VR ✓':'Marcar VR'}</button></td>
-      ${loja.modeloEquipes?`<td><span class="seg"><button class="b1" aria-pressed="${c.equipe==='A'}" data-act="equipe" data-c="${c.id}" data-e="A">A</button><button class="b2" aria-pressed="${c.equipe==='B'}" data-act="equipe" data-c="${c.id}" data-e="B">B</button></span></td>`:''}
+      ${true?`<td><span class="seg"><button class="b1" aria-pressed="${c.equipe==='A'}" data-act="equipe" data-c="${c.id}" data-e="A">A</button><button class="b2" aria-pressed="${c.equipe==='B'}" data-act="equipe" data-c="${c.id}" data-e="B">B</button></span></td>`:''}
       <td><span class="seg"><button class="b1" aria-pressed="${c.turno===1}" data-act="turno" data-c="${c.id}" data-t="1">Turno 1</button><button class="b2" aria-pressed="${c.turno===2}" data-act="turno" data-c="${c.id}" data-t="2">Turno 2</button></span></td>
       <td><span class="seg"><button class="bf" aria-pressed="${c.sexo==='F'}" data-act="sexo" data-c="${c.id}" data-s="F">F</button><button class="bf" aria-pressed="${c.sexo==='M'}" data-act="sexo" data-c="${c.id}" data-s="M">M</button></span></td>
       <td><select data-act="moveloja" data-c="${c.id}">${state.lojas.map(l=>`<option value="${l.id}"${l.id===c.loja?' selected':''}>${esc(l.nome)}</option>`).join('')}</select></td>
@@ -1464,7 +1464,7 @@ document.addEventListener('click',e=>{
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
   if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes]),(state.periodos&&state.periodos[state.mes])||null); return; }
   if(a==='exportarExcel'){ exportarExcel(); return; }
-  if(a==='equipe'){ const c=state.colabs.find(x=>x.id===el.dataset.c); c.equipe=c.equipe===el.dataset.e?undefined:el.dataset.e; markDirty(); return; }
+  if(a==='equipe'){ const c=state.colabs.find(x=>x.id===el.dataset.c); c.equipe=c.equipe===el.dataset.e?undefined:el.dataset.e; const lj=state.lojas.find(l=>l.id===c.loja); if(c.equipe&&lj&&!lj.modeloEquipes) lj.modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
   if(a==='modeloEquipesOn'){ state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
   if(a==='modeloEquipesOff'){ if(!confirm('Desativar o revezamento A/B nesta loja? As equipes marcadas ficam guardadas.')) return; delete state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes; markDirty(); return; }
   if(a==='sugerirEquipes'){ const loja=state.lojas.find(l=>l.id===el.dataset.l); if(state.colabs.some(c=>c.loja===loja.id&&c.equipe)&&!confirm('Substituir a divisão atual pela sugestão do sistema?')) return; sugerirEquipes(loja); markDirty(); return; }
