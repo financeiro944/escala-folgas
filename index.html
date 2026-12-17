@@ -1557,7 +1557,8 @@ document.addEventListener('click',e=>{
   if(a==='exportarExcel'){ exportarExcel(); return; }
   if(a==='salvarVersao'){ salvarVersaoEscala(); return; }
   if(a==='listarVersoes'){ listarVersoesEscala(); return; }
-  if(a==='baixarVersao'){ baixarVersaoEscala(el.dataset.id,el.dataset.quando); return; }
+  if(a==='baixarVersao'){ baixarVersaoEscala(el.dataset.id); return; }
+  if(a==='renomearVersao'||a==='excluirVersao'||a==='restaurarVersao'){ alterarVersaoEscala(a,el.dataset.id); return; }
   if(a==='equipe'){ const c=state.colabs.find(x=>x.id===el.dataset.c); c.equipe=c.equipe===el.dataset.e?undefined:el.dataset.e; const lj=state.lojas.find(l=>l.id===c.loja); if(c.equipe&&lj&&!lj.modeloEquipes) lj.modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
   if(a==='modeloEquipesOn'){ state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
   if(a==='modeloEquipesOff'){ if(!confirm('Desativar o revezamento A/B nesta loja? As equipes marcadas ficam guardadas.')) return; delete state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes; markDirty(); return; }
@@ -1798,18 +1799,48 @@ async function listarVersoesEscala(){
   catch(err){ ui.versoes[k]={erro:String(err.message||err)}; }
   render();
 }
-async function baixarVersaoEscala(id,criadoEm){
-  const loja=state.lojas.find(l=>l.id===ui.loja);
-  try{ const j=await chamarAcao({action:'baixarVersao',id}); baixarArquivo(nomeArquivoVersao(loja.nome,state.mes,new Date(criadoEm)),j.html,'text/html;charset=utf-8'); }
+function versaoDaLista(id){ const v=ui.versoes[ui.loja+'|'+state.mes]; return v&&v.lista&&v.lista.find(x=>x.id===id); }
+async function baixarVersaoEscala(id){
+  const loja=state.lojas.find(l=>l.id===ui.loja); const x=versaoDaLista(id); if(!x) return;
+  const nome=x.nome?x.nome.replace(/[\\/:*?"<>|]/g,'-')+'.html':nomeArquivoVersao(loja.nome,state.mes,new Date(x.criadoEm));
+  try{ const j=await chamarAcao({action:'baixarVersao',id}); baixarArquivo(nome,j.html,'text/html;charset=utf-8'); }
   catch(err){ alert('Não consegui baixar essa versão: '+(err.message||err)); }
 }
+// Renomear / excluir (vai pra lixeira, 10 dias) / restaurar — 17/12.
+async function alterarVersaoEscala(acao,id){
+  const x=versaoDaLista(id); if(!x) return;
+  const corpo={action:acao,id};
+  if(acao==='renomearVersao'){
+    const nome=prompt('Nome desta versão:',x.nome||rotuloVersao(x)); if(nome===null) return;
+    corpo.nome=nome.trim();
+  }
+  if(acao==='excluirVersao'&&!confirm(`Excluir a versão "${x.nome||rotuloVersao(x)}"?\n\nEla vai para a lixeira e pode ser restaurada em até 10 dias. Depois disso é apagada de vez.`)) return;
+  try{ await chamarAcao(corpo); await listarVersoesEscala(); }
+  catch(err){ alert('Não consegui alterar essa versão: '+(err.message||err)); }
+}
+const fmtDataHora=iso=>{ const d=new Date(iso); return d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); };
+const rotuloVersao=x=>'Versão de '+fmtDataHora(x.criadoEm);
 function secaoVersoes(){
   const v=ui.versoes[ui.loja+'|'+state.mes];
   let h=`<div class="no-print" style="margin:-4px 0 12px;font-size:13px">`;
   if(ui.versaoMsg) h+=`<p class="muted" style="margin:0 0 6px">${esc(ui.versaoMsg)}</p>`;
   if(v&&v.carregando) h+='<p class="muted" style="margin:0">Carregando versões...</p>';
   else if(v&&v.erro) h+=`<p style="margin:0;color:#c8102e">${esc(v.erro)}</p>`;
-  else if(v&&v.lista) h+=v.lista.length?'<b>Versões salvas desta loja neste mês:</b> '+v.lista.map(x=>{ const d=new Date(x.criadoEm); return `<button class="btn" style="margin:4px 6px 0 0" data-act="baixarVersao" data-id="${esc(x.id)}" data-quando="${esc(x.criadoEm)}">${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} ⬇</button>`; }).join(''):'<span class="muted">Nenhuma versão salva desta loja neste mês ainda.</span>';
+  else if(v&&v.lista){
+    const ativas=v.lista.filter(x=>!x.excluidaEm), lixo=v.lista.filter(x=>x.excluidaEm);
+    const linha='display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--line)';
+    h+='<b>Versões salvas desta loja neste mês</b>';
+    h+=ativas.length?ativas.map(x=>`<div style="${linha}"><span style="flex:1;min-width:180px"><b>${esc(x.nome||rotuloVersao(x))}</b>${x.nome?` <span class="muted">· salva em ${fmtDataHora(x.criadoEm)}</span>`:''}</span>
+      <button class="btn" data-act="baixarVersao" data-id="${esc(x.id)}">⬇ Baixar</button>
+      <button class="btn" data-act="renomearVersao" data-id="${esc(x.id)}">✏️ Renomear</button>
+      <button class="btn" data-act="excluirVersao" data-id="${esc(x.id)}">🗑 Excluir</button></div>`).join(''):'<p class="muted" style="margin:4px 0">Nenhuma versão salva desta loja neste mês ainda.</p>';
+    if(lixo.length){
+      h+=`<div style="margin-top:8px"><b>Lixeira</b> <span class="muted">(apagadas de vez 10 dias depois de excluídas)</span></div>`;
+      h+=lixo.map(x=>{ const apaga=new Date(new Date(x.excluidaEm).getTime()+10*864e5);
+        return `<div style="${linha};opacity:.75"><span style="flex:1;min-width:180px"><s>${esc(x.nome||rotuloVersao(x))}</s> <span class="muted">· excluída em ${fmtDataHora(x.excluidaEm)} · apaga de vez em ${apaga.toLocaleDateString('pt-BR')}</span></span>
+        <button class="btn" data-act="restaurarVersao" data-id="${esc(x.id)}">↩ Restaurar</button></div>`; }).join('');
+    }
+  }
   return h+'</div>';
 }
 /* ---- tela de login (23/11) ---- */
