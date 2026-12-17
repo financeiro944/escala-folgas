@@ -63,7 +63,7 @@ button{ cursor:pointer; }
 
 /* abas */
 /* usuário só de visualização (14/12): só filtros de mês e loja, Imprimir e Sair */
-body.leitor .periodo,body.leitor #gerar,body.leitor #gerarSem,body.leitor .tabs,body.leitor .banner,body.leitor [data-act="exportarExcel"]{ display:none !important; }
+body.leitor .periodo,body.leitor #gerar,body.leitor #gerarSem,body.leitor .tabs,body.leitor .banner,body.leitor [data-act="exportarExcel"],body.leitor [data-act="salvarVersao"],body.leitor [data-act="listarVersoes"]{ display:none !important; }
 body.leitor .grid th.tot,body.leitor .grid td.tot{ display:none !important; } /* sem totais por pessoa (15/12) */
 body.leitor .grid button[data-act="cell"]{ cursor:default; pointer-events:none; }
 .tabs{ display:flex; gap:4px; margin:18px 0 0; overflow-x:auto; }
@@ -415,7 +415,7 @@ function save(){
     else indicarSync(false);
   }).finally(()=>{ salvando=false; if(salvarDeNovo){ salvarDeNovo=false; save(); } });
 }
-const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null};
+const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null,versoes:{},versaoMsg:''};
 
 /* datas */
 function parseISO(s){const [y,m,d]=s.split('-').map(Number);return new Date(Date.UTC(y,m-1,d));}
@@ -1285,7 +1285,9 @@ function viewEscala(v){
     <span class="item ${nSeq?'bad':'good'}"><span class="big">${nSeq}</span>sequências acima de 7 dias</span>
     <span class="item"><span class="big">${totF}</span>folgas de banco de horas</span>
     <span class="item"><span class="big">${fmtH(totP)}</span>em horas parciais</span>
-    <button class="btn no-print" data-act="exportarExcel" style="align-self:center">Exportar Excel</button></div>
+    <button class="btn no-print" data-act="exportarExcel" style="align-self:center">Exportar Excel</button>
+    <button class="btn primary no-print" data-act="salvarVersao" style="align-self:center" title="Guarda esta versão da escala desta loja no Firebase e baixa um arquivo HTML para enviar">Salvar escala</button>
+    <button class="btn no-print" data-act="listarVersoes" style="align-self:center">Versões salvas</button></div>${secaoVersoes()}
   <div class="legend"><span><b class="chip mk-T">T</b>Trabalha</span><span><b class="chip mk-F">F</b>Folga semanal</span><span><b class="chip mk-FER">F</b>Folga em feriado (não conta como 5x2)</span><span><b class="chip mk-C">C</b>Folga compensatória</span><span><b class="chip mk-D">F</b>Folga não concedida em dezembro (trabalha, compensa em janeiro)</span><span><b class="chip mk-K">F</b>Folga de compensação de dezembro</span><span><b class="chip mk-P">−1h</b>Saída antecipada (turno 1) ou entrada mais tarde (turno 2)</span><span><b class="chip mk-V">Fér</b>Férias</span><span><b class="chip mk-ok">OK</b>Cobertura mínima atendida</span><span><b class="chip mk-alerta">⚠</b>Abaixo do mínimo</span><span class="nome-t1">● Turno 1</span><span class="nome-t2">● Turno 2</span><span>Toque em um dia para alterar.</span></div>
   <div class="grid-wrap"><table class="grid"><thead><tr><th class="name">${esc(loja.nome)}</th>`;
   for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?(d.ferPendente?'<span class="fer" title="Feriado sem equipe escolhida na aba Regras e feriados: segue a regra de domingo">feriado*</span>':'<span class="fer">feriado</span>'):''}</th>`;
@@ -1553,6 +1555,9 @@ document.addEventListener('click',e=>{
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
   if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes]),(state.periodos&&state.periodos[state.mes])||null); return; }
   if(a==='exportarExcel'){ exportarExcel(); return; }
+  if(a==='salvarVersao'){ salvarVersaoEscala(); return; }
+  if(a==='listarVersoes'){ listarVersoesEscala(); return; }
+  if(a==='baixarVersao'){ baixarVersaoEscala(el.dataset.id,el.dataset.quando); return; }
   if(a==='equipe'){ const c=state.colabs.find(x=>x.id===el.dataset.c); c.equipe=c.equipe===el.dataset.e?undefined:el.dataset.e; const lj=state.lojas.find(l=>l.id===c.loja); if(c.equipe&&lj&&!lj.modeloEquipes) lj.modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
   if(a==='modeloEquipesOn'){ state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
   if(a==='modeloEquipesOff'){ if(!confirm('Desativar o revezamento A/B nesta loja? As equipes marcadas ficam guardadas.')) return; delete state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes; markDirty(); return; }
@@ -1655,9 +1660,10 @@ function doGerar(semTeste,perForcado){
 // continua só HTML/JS puro). O Excel abre normal, só pode mostrar um aviso de "formato
 // diferente da extensão" na primeira vez. As cores são fixas no tema claro (não dá pra usar
 // var(--cor) aqui, o Excel não entende CSS, só estilo inline em cada célula).
-function exportarExcel(){
-  const loja=state.lojas.find(l=>l.id===ui.loja); const dias=diasVisiveis();
-  const E=state.escalas[state.mes]; if(!E) return;
+// Tabela da escala da loja na tela, com estilo inline (Excel e HTML pra enviar usam a mesma, 17/12).
+function tabelaEscala(loja){
+  const dias=diasVisiveis();
+  const E=state.escalas[state.mes]; if(!E) return null;
   const cs=colabsDaLoja(loja.id);
   const [y,m]=state.mes.split('-').map(Number);
   const COR={T:{bg:'#dcf1e4',fg:'#257446'},F:{bg:'#c8102e',fg:'#ffffff'},C:{bg:'#fbeed6',fg:'#a8650a'},P:{bg:'#fbeed6',fg:'#a8650a'},V:{bg:'#e4e8eb',fg:'#7b858d'},D:{bg:'#dbe8ff',fg:'#1d4ed8'},K:{bg:'#1d4ed8',fg:'#ffffff'}};
@@ -1674,7 +1680,7 @@ function exportarExcel(){
   h+=`<th style="background:${CINZA}">Trabalhou</th><th style="background:${CINZA}">Folgas 5X2</th><th style="background:${CINZA}">Folgas dom.</th></tr>`;
   for(const c of csOrdenado){
     const corNome=c.turno===1?VERDE:AZUL;
-    h+=`<tr><td style="text-align:left;padding:6px 10px"><b style="color:${corNome}">${esc2(c.nome)}</b><br><span style="color:${MUTED};font-size:9pt">${esc2(c.funcao)}</span></td>`;
+    h+=`<tr><td class="nm" style="text-align:left;padding:6px 10px"><b style="color:${corNome}">${esc2(c.nome)}</b><br><span style="color:${MUTED};font-size:9pt">${esc2(c.funcao)}</span></td>`;
     for(const d of dias){
       const x=E[c.id][d.iso];
       const lab=(x.s==='F'||x.s==='D'||x.s==='K')?'F':x.s==='C'?'C':x.s==='V'?'Fér':x.s==='P'?'−'+(x.p/60)+'h':x.s==='T'?'T':'';
@@ -1705,6 +1711,13 @@ function exportarExcel(){
   }
   h+=`<td style="background:${CINZA}"></td><td style="background:${CINZA}"></td><td style="background:${CINZA}"></td></tr>`;
   h+='</table>';
+  return h;
+}
+function exportarExcel(){
+  const loja=state.lojas.find(l=>l.id===ui.loja);
+  const h=tabelaEscala(loja); if(!h) return;
+  const [y,m]=state.mes.split('-').map(Number);
+  const esc2=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const doc=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
   <head><meta charset="UTF-8">
   <!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>
@@ -1717,6 +1730,76 @@ function exportarExcel(){
   a.href=url; a.download=`Escala ${loja.nome} - ${MESES[m-1]} ${y}.xls`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+// Arquivo HTML da escala de UMA loja (17/12): página sozinha, sem script, só leitura — pra mandar
+// por WhatsApp/e-mail pra quem só precisa ver a escala da própria loja.
+function htmlEscalaParaEnviar(loja,quando){
+  const h=tabelaEscala(loja); if(!h) return null;
+  const [y,m]=state.mes.split('-').map(Number);
+  const e2=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const dt=quando.toLocaleDateString('pt-BR')+' às '+quando.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  const chip=(bg,fg,t,txt)=>`<span style="display:inline-flex;align-items:center;gap:6px;margin:0 14px 6px 0"><b style="display:inline-block;min-width:22px;text-align:center;padding:2px 4px;border-radius:4px;background:${bg};color:${fg}">${t}</b>${txt}</span>`;
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Escala ${e2(loja.nome)} - ${MESES[m-1]} ${y}</title>
+<style>body{font-family:Arial,Helvetica,sans-serif;margin:16px;color:#1d252c}h1{font-size:20px;margin:0 0 4px;color:#c8102e}.sub{color:#5d6973;font-size:13px;margin:0 0 12px}
+.wrap{overflow-x:auto;border:1px solid #d5dbdf;border-radius:6px}table{font-size:12px!important}td.nm,th:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:150px}
+.leg{font-size:12px;margin:0 0 10px}@media print{.wrap{overflow:visible;border:0}body{margin:6mm}}</style></head><body>
+<h1>Escala de folgas — ${e2(loja.nome)}</h1>
+<p class="sub">${MESES[m-1]} de ${y} · versão salva em ${dt} · nome verde = turno 1, azul = turno 2</p>
+<div class="leg">${chip('#dcf1e4','#257446','T','Trabalha')}${chip('#c8102e','#fff','F','Folga')}${chip('#f5c518','#3a2f00','F','Folga em feriado')}${chip('#dbe8ff','#1d4ed8','F','Folga não concedida (trabalha)')}${chip('#1d4ed8','#fff','F','Folga de compensação')}${chip('#e4e8eb','#7b858d','Fér','Férias/afastamento')}</div>
+<div class="wrap">${h}</div></body></html>`;
+}
+function baixarArquivo(nome,conteudo,tipo){
+  const blob=new Blob([conteudo],{type:tipo});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function nomeArquivoVersao(lojaNome,mes,quando){
+  const [y,m]=mes.split('-').map(Number);
+  const p=n=>String(n).padStart(2,'0');
+  return `Escala ${lojaNome} - ${MESES[m-1]} ${y} (versão ${p(quando.getDate())}-${p(quando.getMonth()+1)} ${p(quando.getHours())}h${p(quando.getMinutes())}).html`;
+}
+async function chamarAcao(corpo){
+  const login=loginSalvo(); if(!login) throw new Error('Faça login de novo.');
+  const r=await fetchComTempo(API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(Object.assign({email:login.email,senha:login.senha},corpo))},60000);
+  const j=await r.json(); if(!j.ok) throw new Error(j.erro||'Falha no servidor.'); return j;
+}
+async function salvarVersaoEscala(){
+  const loja=state.lojas.find(l=>l.id===ui.loja); const quando=new Date();
+  const html=htmlEscalaParaEnviar(loja,quando); if(!html) return;
+  const nome=nomeArquivoVersao(loja.nome,state.mes,quando);
+  ui.versaoMsg='Salvando a versão...'; render();
+  try{
+    await chamarAcao({action:'salvarVersao',loja:loja.id,lojaNome:loja.nome,mes:state.mes,html});
+    ui.versaoMsg='Versão salva no Firebase e arquivo baixado: '+nome;
+    delete ui.versoes[loja.id+'|'+state.mes];
+  }catch(err){
+    ui.versaoMsg='Não consegui salvar a versão no Firebase ('+(err.message||err)+'). O arquivo foi baixado mesmo assim.';
+  }
+  baixarArquivo(nome,html,'text/html;charset=utf-8');
+  render();
+}
+async function listarVersoesEscala(){
+  const k=ui.loja+'|'+state.mes; ui.versoes[k]={carregando:true}; render();
+  try{ ui.versoes[k]={lista:(await chamarAcao({action:'listarVersoes',loja:ui.loja,mes:state.mes})).versoes}; }
+  catch(err){ ui.versoes[k]={erro:String(err.message||err)}; }
+  render();
+}
+async function baixarVersaoEscala(id,criadoEm){
+  const loja=state.lojas.find(l=>l.id===ui.loja);
+  try{ const j=await chamarAcao({action:'baixarVersao',id}); baixarArquivo(nomeArquivoVersao(loja.nome,state.mes,new Date(criadoEm)),j.html,'text/html;charset=utf-8'); }
+  catch(err){ alert('Não consegui baixar essa versão: '+(err.message||err)); }
+}
+function secaoVersoes(){
+  const v=ui.versoes[ui.loja+'|'+state.mes];
+  let h=`<div class="no-print" style="margin:-4px 0 12px;font-size:13px">`;
+  if(ui.versaoMsg) h+=`<p class="muted" style="margin:0 0 6px">${esc(ui.versaoMsg)}</p>`;
+  if(v&&v.carregando) h+='<p class="muted" style="margin:0">Carregando versões...</p>';
+  else if(v&&v.erro) h+=`<p style="margin:0;color:#c8102e">${esc(v.erro)}</p>`;
+  else if(v&&v.lista) h+=v.lista.length?'<b>Versões salvas desta loja neste mês:</b> '+v.lista.map(x=>{ const d=new Date(x.criadoEm); return `<button class="btn" style="margin:4px 6px 0 0" data-act="baixarVersao" data-id="${esc(x.id)}" data-quando="${esc(x.criadoEm)}">${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} ⬇</button>`; }).join(''):'<span class="muted">Nenhuma versão salva desta loja neste mês ainda.</span>';
+  return h+'</div>';
 }
 /* ---- tela de login (23/11) ---- */
 const telaLogin=document.getElementById('login');
