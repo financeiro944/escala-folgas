@@ -507,7 +507,8 @@ function sugerirEquipes(loja){
   const cs=state.colabs.filter(c=>c.loja===loja.id&&!ehTeste(c));
   const eq={}, cont={A:0,B:0}; const pos=(c,t)=>{ eq[c.id]=t; cont[t]++; };
   const ger=cs.find(c=>papelDe(c.funcao)==='gerente'); const vrs=cs.filter(c=>c.vr&&c!==ger);
-  if(ger){ pos(ger,'A'); vrs.forEach(v=>pos(v,'B')); } else vrs.forEach((v,i)=>pos(v,i%2?'B':'A'));
+  // 1 VR: gerente em A e VR em B. 2+ VRs (Sol de Copa, Multicores): as VRs se revezam entre si, então alternam de equipe.
+  if(ger) pos(ger,'A'); vrs.forEach((v,i)=>pos(v,(vrs.length===1||i%2===0)?'B':'A'));
   const grupos={}; cs.forEach(c=>{ const k=c.turno+'|'+papelDe(c.funcao); (grupos[k]=grupos[k]||[]).push(c); });
   Object.values(grupos).sort((x,y)=>y.length-x.length).forEach(g=>{
     let a=g.filter(c=>eq[c.id]==='A').length, b=g.filter(c=>eq[c.id]==='B').length;
