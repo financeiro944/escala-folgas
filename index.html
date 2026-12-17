@@ -130,6 +130,8 @@ td.cell button:hover{ background:var(--sheet2); }
 .mk-T{ background:var(--part-soft); color:var(--part); }
 .mk-F{ background:var(--red); color:#fff; }
 .mk-FER{ background:#f5c518; color:#3a2f00; }
+.mk-D{ background:#dbe8ff; color:#1d4ed8; box-shadow:inset 0 0 0 1.5px #1d4ed8; }
+.mk-K{ background:#1d4ed8; color:#fff; }
 .mk-C{ background:var(--comp-soft); color:var(--comp); box-shadow:inset 0 0 0 1.5px var(--comp); }
 .mk-P{ background:var(--comp-soft); color:var(--comp); }
 .mk-V{ background:var(--vac-soft); color:var(--vac); }
@@ -465,7 +467,13 @@ function folgaTerQui(loja,semDias,getCel){
 // Na semana seguinte inverte (B começa no domingo), e assim por diante até fim. Quinta a sábado
 // todo mundo trabalha. Feriado e férias seguem a regra própria. Depois de fim volta o gerador
 // normal, mas a fase do domingo de quem tem equipe continua a alternância das equipes.
-const MODELO_EQUIPES_PADRAO={ini:'2026-12-20',fim:'2027-01-02'};
+const MODELO_EQUIPES_PADRAO={ini:'2026-12-20',fim:'2027-01-02',
+  // Dezembro (17/12): essas folgas do revezamento não são concedidas (a pessoa trabalha, F azul) e
+  // voltam em janeiro, 1 em cada quinzena (segunda a sexta, respeitando a cobertura).
+  diasDevidos:['2026-12-22','2026-12-23','2026-12-29','2026-12-30'],
+  compensar:[{ini:'2027-01-01',fim:'2027-01-15'},{ini:'2027-01-16',fim:'2027-01-31'}]};
+const cfgModelo=loja=>Object.assign({},MODELO_EQUIPES_PADRAO,loja.modeloEquipes||{});
+function folgasDevidas(loja,c){ return cfgModelo(loja).diasDevidos.filter(iso=>!emFerias(c,iso)&&estadoModeloEquipes(loja,c,{iso,dow:parseISO(iso).getUTCDay()})==='F').length; }
 function equipeDoColab(loja,c){ return loja&&loja.modeloEquipes&&(c.equipe==='A'||c.equipe==='B')?c.equipe:null; }
 function noModeloEquipes(loja,iso){ const m=loja&&loja.modeloEquipes; return !!m&&iso>=m.ini&&iso<=m.fim; }
 function equipeDoDomingo(loja,iso){ const dom=epochDay(iso)-parseISO(iso).getUTCDay(); const n=Math.floor((dom-epochDay(loja.modeloEquipes.ini))/7); return ((n%2)+2)%2===0?'A':'B'; }
@@ -495,8 +503,11 @@ const bloqueada5x2=(loja,d)=>!!loja.inicio5x2&&d.iso>=loja.inicio5x2&&d.iso<isoD
 const proibidaFolga=d=>d.dow===0||d.dow===5||d.dow===6||d.fer;
 const fmtD=iso=>{const p=iso.split('-');return p[2]+'/'+p[1];};
 function emFerias(c,iso){return (c.ferias||[]).some(([a,b])=>iso>=a&&iso<=b);}
-const trabalha=x=>x.s==='T'||x.s==='P';
-const ehFolga=x=>x.s==='F'||x.s==='C'||x.s==='V';
+// D (17/12): folga do revezamento A/B que NÃO é concedida em dezembro — a pessoa trabalha
+// (conta como presente), aparece como F azul e é compensada em janeiro. K: folga de compensação
+// em janeiro (F azul, é folga de verdade).
+const trabalha=x=>x.s==='T'||x.s==='P'||x.s==='D';
+const ehFolga=x=>x.s==='F'||x.s==='C'||x.s==='V'||x.s==='K';
 function fmtH(min){ if(!min) return '0h'; const s=min<0?'−':''; min=Math.abs(min); const h=Math.floor(min/60),m=min%60; return s+h+'h'+(m?pad(m):''); }
 function parseSaldo(str){ str=String(str).trim().replace(',','.'); if(!str) return 0;
   const m=str.match(/^(-?\d+)\s*[h:]\s*(\d{1,2})?\s*$/i); if(m){ const h=+m[1]; return h*60+(h<0?-1:1)*(+(m[2]||0)); }
@@ -543,7 +554,7 @@ function rotuloRegra(regra){ const jan=regra.janela==='geral'?'loja':regra.janel
 // usada só pelo gerador de domingo (que precisa de 1 número só): a regra "geral + todo mundo" do domingo
 function minimoDomTotal(loja){ const r=(loja.cob.domingo||[]).find(x=>x.janela==='geral'&&x.papel==='_total'); return r?r.min:0; }
 function horario(c,d,cell){
-  if(cell.s==='V') return 'Férias'; if(cell.s==='F') return 'Folga semanal'; if(cell.s==='C') return 'Folga compensatória (banco de horas)';
+  if(cell.s==='V') return 'Férias'; if(cell.s==='F') return 'Folga semanal'; if(cell.s==='C') return 'Folga compensatória (banco de horas)'; if(cell.s==='K') return 'Folga de compensação (dezembro)';
   const turno=turnoDoDia(c,d);
   const loja=state.lojas.find(l=>l.id===c.loja);
   const tt=turnosDaLoja(loja)[tipoDia(d)][turno];
@@ -582,7 +593,7 @@ function pontuar(E,dias,loja,cs,c,d,paresDevemDiferir){
   // obrigatória pós-domingo) — loja sem ninguém cobrindo a gerência, mesmo isso sendo evitável
   // escolhendo outro dia da mesma semana que só quebrava a cobertura da própria função dela.
   sc+=regrasQueContam(loja,d,c).filter(regra=>(contarRegra(E,cs,d,regra)-1)<regra.min).length*1000;
-  sc+=cs.filter(o=>o.id!==c.id&&turnoDoDia(o,d)===turnoDoDia(c,d)&&(E[o.id][d.iso].s==='F'||E[o.id][d.iso].s==='C')).length*10;
+  sc+=cs.filter(o=>o.id!==c.id&&turnoDoDia(o,d)===turnoDoDia(c,d)&&(E[o.id][d.iso].s==='F'||E[o.id][d.iso].s==='C'||E[o.id][d.iso].s==='K')).length*10;
   // Folga de segunda a quinta (24/11, substitui a preferência seg-qua de antes): sexta e
   // sábado agora são proibidos pra folga normal (turno sempre completo nesses dois dias,
   // pedido do Stênio) — excluído na origem (ver candidatos do loop de folga semanal), não
@@ -990,6 +1001,21 @@ function gerarCore(per){
         }
       }
     }
+    // Compensação das folgas de dezembro não concedidas (17/12, revezamento A/B): 1 folga em cada
+    // janela (1ª e 2ª quinzena de janeiro), de segunda a SEXTA (sexta liberada só pra isso), fora
+    // de feriado, no dia que menos pesa na cobertura (mesma pontuação da folga semanal).
+    if(loja.modeloEquipes){ const m=cfgModelo(loja);
+      m.compensar.forEach((jan,idx)=>{
+        const dJan=dias.filter(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&d.dow>=1&&d.dow<=5&&!d.fer&&!bloqueada5x2(loja,d)); if(!dJan.length) return;
+        [...cs].sort(()=>Math.random()-0.5).forEach(c=>{
+          if(!equipeDoColab(loja,c)||idx>=folgasDevidas(loja,c)) return;
+          if(dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K')) return;
+          let best=null,bs=Infinity;
+          for(const d of dJan){ if(E[c.id][d.iso].s!=='T'||protegidas.has(c.id+'|'+d.iso)) continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
+          if(best) E[c.id][best.iso].s='K';
+        });
+      });
+    }
     // Limite duro de 7 dias seguidos trabalhando, sem exceção (decisão de 23/11): se mesmo
     // com as 2 folgas semanais e o dia seguinte obrigatório ainda sobrar uma sequência de 8+
     // dias (ex.: borda de mês, ou domingo trabalhado longe das folgas da semana), força uma
@@ -1037,7 +1063,7 @@ function gerarCore(per){
     }
     // Revezamento A/B (17/12): dentro do período do modelo, o dia de quem tem equipe é fixo
     // (ver estadoModeloEquipes). Feriado e férias ficam como a regra própria decidiu.
-    if(loja.modeloEquipes) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='V'||d.fer) return; const st=estadoModeloEquipes(loja,c,d); if(st){ x.s=st; x.p=0; } }));
+    if(loja.modeloEquipes) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='V'||d.fer) return; const st=estadoModeloEquipes(loja,c,d); if(st){ x.s=(st==='F'&&cfgModelo(loja).diasDevidos.includes(d.iso))?'D':st; x.p=0; } }));
   }
   state.periodos=state.periodos||{};
   if(!per){ state.escalas[state.mes]=E; delete state.periodos[state.mes]; }
@@ -1094,7 +1120,7 @@ function validar(){
         const gatAnt=parseISO(antIso).getUTCDay()===0||(infoAntDia&&!infoAntDia.fechado);
         const celAnt=row[antIso]||celulaHistorica(c.id,antIso);
         const folgaObrigatoria=gatAnt&&celAnt&&celAnt.s!=='V'&&trabalha(celAnt);
-        if((d.dow===5||(d.dow===6&&!c.folgaFimDeSemana))&&!d.fer&&!folgaObrigatoria&&row[d.iso].s!=='V'&&ehFolga(row[d.iso])){
+        if((d.dow===5||(d.dow===6&&!c.folgaFimDeSemana))&&!d.fer&&!folgaObrigatoria&&row[d.iso].s!=='V'&&ehFolga(row[d.iso])&&!(d.dow===5&&row[d.iso].s==='K')){
           info.err++; r.cel[c.id+'|'+d.iso]='err';
           L.push({n:'e',k:'reg',t:`${c.nome}: folga em ${fmtD(d.iso)} (${WDL[d.dow]}) — turno tem que estar completo sexta e sábado.`});
         }
@@ -1160,6 +1186,12 @@ function validar(){
       const ger=cs.find(c=>papelDe(c.funcao)==='gerente');
       if(ger&&equipeDoColab(loja,ger)) cs.filter(c=>c.vr&&c!==ger&&c.equipe===ger.equipe).forEach(v=>L.push({n:'w',k:'reg',t:`Revezamento A/B: ${v.nome} (VR) está na mesma equipe da gerente — as duas folgam nos mesmos dias.`}));
     }
+    if(loja.modeloEquipes){ const m=cfgModelo(loja);
+      m.compensar.forEach((jan,idx)=>{ if(!dias.some(d=>d.iso===jan.fim)) return;
+        cs.filter(c=>equipeDoColab(loja,c)&&idx<folgasDevidas(loja,c)&&!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K'))
+          .forEach(c=>L.push({n:'w',k:'reg',t:`${c.nome}: sem a folga de compensação de dezembro entre ${fmtD(jan.ini)} e ${fmtD(jan.fim)}.`}));
+      });
+    }
     // VR e gerente (24/11): não têm mais uma checagem dedicada aqui — a regra de cobertura
     // "gerente" (quando configurada como janela 'geral') já conta a VR via papelBateOuVR() e
     // já aparece na checagem genérica de cobertura logo acima ("X de Y no mínimo"), do mesmo
@@ -1197,7 +1229,7 @@ function viewEscala(v){
     <span class="item"><span class="big">${totF}</span>folgas de banco de horas</span>
     <span class="item"><span class="big">${fmtH(totP)}</span>em horas parciais</span>
     <button class="btn no-print" data-act="exportarExcel" style="align-self:center">Exportar Excel</button></div>
-  <div class="legend"><span><b class="chip mk-T">T</b>Trabalha</span><span><b class="chip mk-F">F</b>Folga semanal</span><span><b class="chip mk-FER">F</b>Folga em feriado (não conta como 5x2)</span><span><b class="chip mk-C">C</b>Folga compensatória</span><span><b class="chip mk-P">−1h</b>Saída antecipada (turno 1) ou entrada mais tarde (turno 2)</span><span><b class="chip mk-V">Fér</b>Férias</span><span><b class="chip mk-ok">OK</b>Cobertura mínima atendida</span><span><b class="chip mk-alerta">⚠</b>Abaixo do mínimo</span><span class="nome-t1">● Turno 1</span><span class="nome-t2">● Turno 2</span><span>Toque em um dia para alterar.</span></div>
+  <div class="legend"><span><b class="chip mk-T">T</b>Trabalha</span><span><b class="chip mk-F">F</b>Folga semanal</span><span><b class="chip mk-FER">F</b>Folga em feriado (não conta como 5x2)</span><span><b class="chip mk-C">C</b>Folga compensatória</span><span><b class="chip mk-D">F</b>Folga não concedida em dezembro (trabalha, compensa em janeiro)</span><span><b class="chip mk-K">F</b>Folga de compensação de dezembro</span><span><b class="chip mk-P">−1h</b>Saída antecipada (turno 1) ou entrada mais tarde (turno 2)</span><span><b class="chip mk-V">Fér</b>Férias</span><span><b class="chip mk-ok">OK</b>Cobertura mínima atendida</span><span><b class="chip mk-alerta">⚠</b>Abaixo do mínimo</span><span class="nome-t1">● Turno 1</span><span class="nome-t2">● Turno 2</span><span>Toque em um dia para alterar.</span></div>
   <div class="grid-wrap"><table class="grid"><thead><tr><th class="name">${esc(loja.nome)}</th>`;
   for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?(d.ferPendente?'<span class="fer" title="Feriado sem equipe escolhida na aba Regras e feriados: segue a regra de domingo">feriado*</span>':'<span class="fer">feriado</span>'):''}</th>`;
   // Totais por pessoa (25/11, pedido do Stênio): 3 colunas no fim da tabela — dias
@@ -1215,12 +1247,12 @@ function viewEscala(v){
     h+=`<tr class="t${c.turno}"><td class="name${inf.err?' flag':''}"><span class="n">${esc(c.nome)}</span><span class="m"><span>${esc(c.funcao)}</span>${c.equipe?`<span class="bh" title="Equipe do revezamento A/B">Equipe ${c.equipe}</span>`:""}${c.saldo>0?`<span class="bh">BH ${fmtH(c.saldo)}</span>`:''}</span></td>`;
     for(const d of dias){
       const x=E[c.id][d.iso]; const cls=v.cel[c.id+'|'+d.iso]||'';
-      const lab=x.s==='F'?'F':x.s==='C'?'C':x.s==='V'?'Fér':x.s==='P'?'−'+(x.p/60)+'h':x.s==='T'?'T':'';
+      const lab=(x.s==='F'||x.s==='D'||x.s==='K')?'F':x.s==='C'?'C':x.s==='V'?'Fér':x.s==='P'?'−'+(x.p/60)+'h':x.s==='T'?'T':'';
       h+=`<td class="cell s-${x.s} ${d.dow===0?'sun':''} ${cls}"><button data-act="cell" data-c="${c.id}" data-d="${d.iso}" aria-label="${esc(c.nome)}, ${fmtD(d.iso)}: ${esc(horario(c,d,x))}">${lab?`<b class="chip mk-${x.s==='F'&&d.fer?'FER':x.s}">${lab}</b>`:'<span class="mark"></span>'}</button></td>`;
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // só folga do 5x2 (sem domingo e sem feriado)
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C'||row[d.iso].s==='K')).length; // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td class="tot">${totTrab}</td><td class="tot">${totFolga}</td><td class="tot">${totFolgaDom}</td>`;
     h+='</tr>';
@@ -1442,7 +1474,7 @@ function openPop(btn){
   const opt=(k,s,p,lab,chip)=>`<button data-act="set" data-s="${s}" data-p="${p}" aria-pressed="${x.s===s&&(s!=='P'||x.p===p)}">${chip}${lab}</button>`;
   pop.innerHTML=`<h3>${esc(c.nome)}</h3><div class="sub">${WDL[d.dow]}, ${fmtD(iso)}${d.fer?', feriado':''}. ${esc(horario(c,d,x))}.</div>`+
     (x.s==='V'?`<p class="note">Férias vêm do cadastro (no futuro, do Pontomais) e não podem ser alteradas aqui.</p>`:
-    `<div class="opts">${opt('T','T',0,'Trabalha','<b class="chip" style="background:var(--sheet2)">•</b>')}${opt('F','F',0,'Folga semanal','<b class="chip mk-F">F</b>')}${opt('C','C',0,'Folga compensatória','<b class="chip mk-C">C</b>')}${especial(d)?'':opt('P','P',60,c.turno===1?'Sai 1h mais cedo':'Entra 1h mais tarde','<b class="chip mk-P">−1h</b>')+opt('P','P',120,c.turno===1?'Sai 2h mais cedo':'Entra 2h mais tarde','<b class="chip mk-P">−2h</b>')}</div>
+    `<div class="opts">${opt('T','T',0,'Trabalha','<b class="chip" style="background:var(--sheet2)">•</b>')}${opt('F','F',0,'Folga semanal','<b class="chip mk-F">F</b>')}${opt('C','C',0,'Folga compensatória','<b class="chip mk-C">C</b>')}${opt('D','D',0,'Folga a compensar (trabalha)','<b class="chip mk-D">F</b>')}${opt('K','K',0,'Folga de compensação','<b class="chip mk-K">F</b>')}${especial(d)?'':opt('P','P',60,c.turno===1?'Sai 1h mais cedo':'Entra 1h mais tarde','<b class="chip mk-P">−1h</b>')+opt('P','P',120,c.turno===1?'Sai 2h mais cedo':'Entra 2h mais tarde','<b class="chip mk-P">−2h</b>')}</div>
     <p class="note">Folgas compensatórias e horas parciais descontam do banco de horas.</p>`);
   pop.classList.add('open');
   const r=btn.getBoundingClientRect(); const w=pop.offsetWidth,hh=pop.offsetHeight;
@@ -1527,7 +1559,7 @@ function secaoEquipesAB(loja,cs){
   let h='<div class="cov-grupo" style="margin:10px 0"><h3>Revezamento Equipe A / Equipe B</h3>';
   if(!loja.modeloEquipes) return h+`<p class="muted">Modelo de dezembro/janeiro: cada equipe tem gente dos dois turnos e elas se revezam de domingo a quarta.</p><button class="btn" data-act="modeloEquipesOn" data-l="${loja.id}">Ativar nesta loja (${fmtD(MODELO_EQUIPES_PADRAO.ini)} a ${fmtD(MODELO_EQUIPES_PADRAO.fim)})</button></div>`;
   const m=loja.modeloEquipes;
-  h+=`<p class="muted">De ${fmtD(m.ini)} a ${fmtD(m.fim)}: na 1ª semana a Equipe A trabalha domingo, folga segunda, trabalha terça e folga quarta; a Equipe B faz o contrário. Na semana seguinte inverte. Quinta a sábado todo mundo trabalha. Depois de ${fmtD(m.fim)} volta o roteiro normal. Gere a escala de novo depois de mudar as equipes.</p>`;
+  h+=`<p class="muted">De ${fmtD(m.ini)} a ${fmtD(m.fim)}: na 1ª semana a Equipe A trabalha domingo, folga segunda, trabalha terça e folga quarta; a Equipe B faz o contrário. Na semana seguinte inverte. Quinta a sábado todo mundo trabalha. As folgas de ${cfgModelo(loja).diasDevidos.map(fmtD).join(', ')} não são concedidas (a pessoa trabalha, F azul claro) e voltam em janeiro, 1 em cada quinzena (F azul). Depois de ${fmtD(m.fim)} volta o roteiro normal. Gere a escala de novo depois de mudar as equipes.</p>`;
   const reais=cs.filter(c=>!ehTeste(c)); const grupos={};
   reais.forEach(c=>{ const k=papelDe(c.funcao)+'|'+c.turno; const g=grupos[k]=grupos[k]||{nome:c.funcao+' — turno '+c.turno,A:0,B:0,sem:0}; if(c.equipe==='A')g.A++; else if(c.equipe==='B')g.B++; else g.sem++; });
   const tot=t=>reais.filter(c=>c.equipe===t).length, sem=reais.filter(c=>c.equipe!=='A'&&c.equipe!=='B').length;
@@ -1571,7 +1603,7 @@ function exportarExcel(){
   const E=state.escalas[state.mes]; if(!E) return;
   const cs=colabsDaLoja(loja.id);
   const [y,m]=state.mes.split('-').map(Number);
-  const COR={T:{bg:'#dcf1e4',fg:'#257446'},F:{bg:'#c8102e',fg:'#ffffff'},C:{bg:'#fbeed6',fg:'#a8650a'},P:{bg:'#fbeed6',fg:'#a8650a'},V:{bg:'#e4e8eb',fg:'#7b858d'}};
+  const COR={T:{bg:'#dcf1e4',fg:'#257446'},F:{bg:'#c8102e',fg:'#ffffff'},C:{bg:'#fbeed6',fg:'#a8650a'},P:{bg:'#fbeed6',fg:'#a8650a'},V:{bg:'#e4e8eb',fg:'#7b858d'},D:{bg:'#dbe8ff',fg:'#1d4ed8'},K:{bg:'#1d4ed8',fg:'#ffffff'}};
   const SUN='#f6eef0', CINZA='#eaeef0', LINHA='#d5dbdf', MUTED='#5d6973', VERDE='#257446', AZUL='#1d6fb8';
   const esc2=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   // Mesma ordem e cor por turno da tela (25/11): Gerente, Vendedor, Caixa, Estoquista; nome
@@ -1588,13 +1620,13 @@ function exportarExcel(){
     h+=`<tr><td style="text-align:left;padding:6px 10px"><b style="color:${corNome}">${esc2(c.nome)}</b><br><span style="color:${MUTED};font-size:9pt">${esc2(c.funcao)}</span></td>`;
     for(const d of dias){
       const x=E[c.id][d.iso];
-      const lab=x.s==='F'?'F':x.s==='C'?'C':x.s==='V'?'Fér':x.s==='P'?'−'+(x.p/60)+'h':x.s==='T'?'T':'';
+      const lab=(x.s==='F'||x.s==='D'||x.s==='K')?'F':x.s==='C'?'C':x.s==='V'?'Fér':x.s==='P'?'−'+(x.p/60)+'h':x.s==='T'?'T':'';
       const cor=(x.s==='F'&&d.fer)?{bg:'#f5c518',fg:'#3a2f00'}:(COR[x.s]||{bg:'#ffffff',fg:'#000000'});
       h+=`<td align="center" style="background:${cor.bg};color:${cor.fg};font-weight:bold">${lab}</td>`;
     }
     const row=E[c.id];
     const totTrab=dias.filter(d=>trabalha(row[d.iso])).length;
-    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length; // só folga do 5x2 (sem domingo e sem feriado)
+    const totFolga=dias.filter(d=>d.dow!==0&&!d.fer&&(row[d.iso].s==='F'||row[d.iso].s==='C'||row[d.iso].s==='K')).length; // só folga do 5x2 (sem domingo e sem feriado)
     const totFolgaDom=dias.filter(d=>d.dow===0&&(row[d.iso].s==='F'||row[d.iso].s==='C')).length;
     h+=`<td align="center" style="font-weight:bold">${totTrab}</td><td align="center" style="font-weight:bold">${totFolga}</td><td align="center" style="font-weight:bold">${totFolgaDom}</td></tr>`;
   }
