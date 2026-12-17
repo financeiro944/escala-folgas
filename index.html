@@ -1065,10 +1065,13 @@ function gerarCore(per){
       fimDeAno(loja).compensar.forEach((jan,idx)=>{
         const dJan=dias.filter(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&d.dow>=1&&d.dow<=5&&!d.fer&&!bloqueada5x2(loja,d)); if(!dJan.length) return;
         const membros=cs.filter(c=>idx<devidasFimDeAno(loja,c,iso=>celDe(c,iso))&&!dias.some(d=>d.iso>=jan.ini&&d.iso<=jan.fim&&E[c.id][d.iso].s==='K'));
-        const possiveis=c=>dJan.filter(d=>E[c.id][d.iso].s==='T'&&!protegidas.has(c.id+'|'+d.iso)&&!casada(c,d)&&!quebraCobertura(loja,E,cs,d,c));
+        // 18/12: se não sobrar dia sem folga casada (ex.: Carlos, 2 estoquistas e mínimo 1), aceita colada —
+        // a compensação é direito da pessoa; furar o mínimo continua proibido.
+        const possiveis=(c,cas)=>dJan.filter(d=>E[c.id][d.iso].s==='T'&&!protegidas.has(c.id+'|'+d.iso)&&(cas||!casada(c,d))&&!quebraCobertura(loja,E,cs,d,c));
         membros.sort((x,y)=>possiveis(x).length-possiveis(y).length||Math.random()-0.5).forEach(c=>{
           let best=null,bs=Infinity;
-          for(const d of possiveis(c)){ const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir)+membros.filter(o=>o!==c&&E[o.id][d.iso].s==='K').length*300; if(sc<bs){bs=sc;best=d;} }
+          const lista=possiveis(c).length?possiveis(c):possiveis(c,true);
+          for(const d of lista){ const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir)+membros.filter(o=>o!==c&&E[o.id][d.iso].s==='K').length*300; if(sc<bs){bs=sc;best=d;} }
           if(best) E[c.id][best.iso].s='K';
         });
       });
