@@ -620,6 +620,9 @@ function pontuar(E,dias,loja,cs,c,d,paresDevemDiferir){
   // só penalizado aqui. Quinta deixou de ser evitada: agora é um dia de folga normal, igual
   // segunda-quarta, sem peso especial entre os 4 dias permitidos.
   if(d.fer) sc+=10;
+  // Sem folga casada (17/12, lojas com revezamento A/B): evita folga colada em outra folga (dia
+  // antes ou depois, inclusive domingo e mês vizinho). Abaixo da cobertura (1000), acima do resto.
+  if(loja.modeloEquipes&&[diaAnterior(d.iso),diaMenos(d.iso,-1)].some(iso=>{ const x=E[c.id][iso]||celulaHistorica(c.id,iso); return x&&x.s!=='V'&&ehFolga(x); })) sc+=800;
   // Variar o dia da semana da folga da MESMA pessoa ao longo do mês (24/11, pedido do
   // Stênio): sem isso, se um dia pontuar sempre melhor pra alguém (pela cobertura do turno
   // dela, por exemplo), ela acabaria sempre folgando no mesmo dia da semana toda semana —
@@ -974,6 +977,19 @@ function gerarCore(per){
         const alvo=fora!==null?2:(dfLoja?(completa?1:jaTem+1):(completa?necessario:jaTem+1));
         const terQui=folgaTerQui(loja,sem.dias,iso=>E[c.id][iso]||celulaHistorica(c.id,iso));
         let faltam=terQui?Math.max(0,1-jaTem):alvo-jaTem;
+        // Sem folga casada (17/12, lojas com revezamento A/B): escolhendo uma folga de cada vez, a 1ª
+        // podia cair na quarta e aí toda 2ª opção ficava colada (ter/qui na quarta, seg no domingo de
+        // folga). Com 2+ folgas a dar, escolhe o PAR de dias junto (soma das pontuações, a 2ª já
+        // contando com a 1ª marcada) e depois segue o laço normal pro que faltar.
+        if(loja.modeloEquipes&&faltam>=2){
+          const cands=sem.dias.filter(d=>!(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T'||(terQui&&(d.dow<2||d.dow>4))));
+          let par=null,bp=Infinity;
+          for(const d1 of cands){ const s1=pontuar(E,dias,loja,cs,c,d1,paresDevemDiferir); E[c.id][d1.iso].s='F';
+            for(const d2 of cands){ if(d2===d1) continue; const s2=pontuar(E,dias,loja,cs,c,d2,paresDevemDiferir); if(s1+s2<bp){bp=s1+s2;par=[d1,d2];} }
+            E[c.id][d1.iso].s='T'; }
+          const podeSemCob=comp&&!(dfLoja&&(parcial||sem.dias.some(d=>d.ferFechado)));
+          if(par) for(const d of par){ if(podeSemCob||!quebraCobertura(loja,E,cs,d,c)){ E[c.id][d.iso].s='F'; faltam--; } }
+        }
         for(let n=0;n<faltam;n++){
           let best=null,bs=Infinity;
           for(const d of sem.dias){ if(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T'||(terQui&&(d.dow<2||d.dow>4))) continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
@@ -1224,6 +1240,8 @@ function validar(){
       }));
       cs.forEach(c=>dias.forEach(d=>{ if(E[c.id][d.iso].s!=='K') return; const viz=[diaAnterior(d.iso),diaMenos(d.iso,-1)].map(iso=>E[c.id][iso]||celulaHistorica(c.id,iso));
         if(viz.some(x=>x&&x.s!=='V'&&ehFolga(x))) L.push({n:'w',k:'reg',t:`${c.nome}: folga de compensação em ${fmtD(d.iso)} colada em outra folga (folga casada).`}); }));
+      cs.forEach(c=>dias.forEach((d,i)=>{ const x=E[c.id][d.iso], y=dias[i+1]&&E[c.id][dias[i+1].iso]; if(!y||d.fer||dias[i+1].fer||x.s==='V'||y.s==='V'||x.s==='K'||y.s==='K') return;
+        if(ehFolga(x)&&ehFolga(y)) L.push({n:'w',k:'reg',t:`${c.nome}: folgas casadas em ${fmtD(d.iso)} e ${fmtD(dias[i+1].iso)}.`}); }));
     }
     // VR e gerente (24/11): não têm mais uma checagem dedicada aqui — a regra de cobertura
     // "gerente" (quando configurada como janela 'geral') já conta a VR via papelBateOuVR() e
