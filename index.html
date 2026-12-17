@@ -459,6 +459,36 @@ function folgaTerQui(loja,semDias,getCel){
   if(epochDay(semDias[0].iso)!==monIni+7) return false;
   const cel=getCel(isoDeEpoch(epochDay(semDias[0].iso)-1)); return !!cel&&cel.s==='F';
 }
+// Revezamento Equipe A / Equipe B (17/12, teste na Cores de Copa): loja.modeloEquipes={ini,fim}
+// (ini = um domingo) e colab.equipe='A'|'B'. Na semana (dom-sáb) que começa em ini, a Equipe A
+// trabalha domingo, folga segunda, trabalha terça e folga quarta; a Equipe B faz o contrário.
+// Na semana seguinte inverte (B começa no domingo), e assim por diante até fim. Quinta a sábado
+// todo mundo trabalha. Feriado e férias seguem a regra própria. Depois de fim volta o gerador
+// normal, mas a fase do domingo de quem tem equipe continua a alternância das equipes.
+const MODELO_EQUIPES_PADRAO={ini:'2026-12-20',fim:'2027-01-02'};
+function equipeDoColab(loja,c){ return loja&&loja.modeloEquipes&&(c.equipe==='A'||c.equipe==='B')?c.equipe:null; }
+function noModeloEquipes(loja,iso){ const m=loja&&loja.modeloEquipes; return !!m&&iso>=m.ini&&iso<=m.fim; }
+function equipeDoDomingo(loja,iso){ const dom=epochDay(iso)-parseISO(iso).getUTCDay(); const n=Math.floor((dom-epochDay(loja.modeloEquipes.ini))/7); return ((n%2)+2)%2===0?'A':'B'; }
+function estadoModeloEquipes(loja,c,d){
+  const eq=equipeDoColab(loja,c); if(!eq||!noModeloEquipes(loja,d.iso)) return null;
+  if(d.dow>=4) return 'T';
+  const trabDomingo=equipeDoDomingo(loja,d.iso)===eq;
+  return (d.dow===0||d.dow===2)?(trabDomingo?'T':'F'):(trabDomingo?'F':'T');
+}
+function sugerirEquipes(loja){
+  const cs=state.colabs.filter(c=>c.loja===loja.id&&!ehTeste(c));
+  const eq={}, cont={A:0,B:0}; const pos=(c,t)=>{ eq[c.id]=t; cont[t]++; };
+  const ger=cs.find(c=>papelDe(c.funcao)==='gerente'); const vrs=cs.filter(c=>c.vr&&c!==ger);
+  if(ger){ pos(ger,'A'); vrs.forEach(v=>pos(v,'B')); } else vrs.forEach((v,i)=>pos(v,i%2?'B':'A'));
+  const grupos={}; cs.forEach(c=>{ const k=c.turno+'|'+papelDe(c.funcao); (grupos[k]=grupos[k]||[]).push(c); });
+  Object.values(grupos).sort((x,y)=>y.length-x.length).forEach(g=>{
+    let a=g.filter(c=>eq[c.id]==='A').length, b=g.filter(c=>eq[c.id]==='B').length;
+    g.filter(c=>!eq[c.id]).sort((x,y)=>x.nome.localeCompare(y.nome)).forEach(c=>{
+      const t=a<b?'A':(b<a?'B':(cont.A<=cont.B?'A':'B')); pos(c,t); if(t==='A') a++; else b++;
+    });
+  });
+  cs.forEach(c=>c.equipe=eq[c.id]);
+}
 const bloqueada5x2=(loja,d)=>!!loja.inicio5x2&&d.iso>=loja.inicio5x2&&d.iso<isoDeEpoch(epochDay(loja.inicio5x2)+5);
 // Folga normal (semanal ou troca de dia) não pode cair em domingo (regra própria), feriado
 // (idem) nem sexta/sábado (24/11 — turno sempre completo nesses dois dias, pedido do Stênio).
@@ -720,6 +750,9 @@ function gerarCore(per){
         travados.add(c.id);
       });
     });
+    // Revezamento A/B (17/12): quem tem equipe segue a alternância de domingo da equipe (A trabalha
+    // o domingo de início do modelo), inclusive depois do período do modelo — mantém a continuidade.
+    if(loja.modeloEquipes){ const kA=((Math.floor(epochDay(loja.modeloEquipes.ini)/7)%2)+2)%2; ordDomingo.forEach(c=>{ const eq=equipeDoColab(loja,c); if(eq) fase[c.id]=eq==='A'?1-kA:kA; }); }
     const domsSun=dias.filter(d=>d.dow===0);
     // Reverter a folga de domingo de índice i do colaborador c cria 2 domingos seguidos
     // trabalhados? (25/11, corrigido) O domingo ANTERIOR (i-1) já está decidido de verdade
@@ -1002,6 +1035,9 @@ function gerarCore(per){
         for(let i=0;i<n;i++){ const x=E[c.id][cand[Math.floor(i*step+step/2)].iso]; x.s='P'; x.p=(x.p||0)+60; blocos--; }
       }
     }
+    // Revezamento A/B (17/12): dentro do período do modelo, o dia de quem tem equipe é fixo
+    // (ver estadoModeloEquipes). Feriado e férias ficam como a regra própria decidiu.
+    if(loja.modeloEquipes) cs.forEach(c=>dias.forEach(d=>{ const x=E[c.id][d.iso]; if(x.s==='V'||d.fer) return; const st=estadoModeloEquipes(loja,c,d); if(st){ x.s=st; x.p=0; } }));
   }
   state.periodos=state.periodos||{};
   if(!per){ state.escalas[state.mes]=E; delete state.periodos[state.mes]; }
@@ -1033,6 +1069,7 @@ function validar(){
         // precisa (nem pode) ganhar folga extra durante a semana pra "completar" a conta.
         if(sem.dias.length<4||sem.dias.some(d=>row[d.iso].s==='V')||c.folgaFimDeSemana) continue;
         if(sem.dias.some(d=>bloqueada5x2(loja,d))) continue; // semana de início do 5x2: só folga depois dos 5 dias
+        if(equipeDoColab(loja,c)&&sem.dias.some(d=>noModeloEquipes(loja,d.iso))) continue; // revezamento A/B: 2 folgas por semana dom-sáb, já garantidas pelo modelo
         // Regime 5x2 (23/11): semana cheia (7 dias) precisa de 2 folgas semanais; semana
         // na borda do mês (4-6 dias visíveis) precisa de pelo menos 1.
         // Loja fechada aos domingos (16/12): domingo e feriado fechado não contam; a semana precisa
@@ -1115,6 +1152,13 @@ function validar(){
       // nenhuma folga planejada não é um erro de planejamento, é só o colaborador devendo horas.
       if(info.plan>0&&info.resto<0) L.push({n:'w',k:'bh',t:`${c.nome}: compensação planejada passa do saldo em ${fmtH(-info.resto)}.`});
       else if(usarBancoHoras()&&info.resto>=60) L.push({n:'i',k:'bh',t:`${c.nome}: ${fmtH(info.resto)} do banco de horas ficaram sem planejamento.`});
+    }
+    // Revezamento A/B (17/12): avisa quem ficou sem equipe e gerente/VR na mesma equipe.
+    if(loja.modeloEquipes&&dias.some(d=>noModeloEquipes(loja,d.iso))){
+      const semEq=cs.filter(c=>!equipeDoColab(loja,c)&&!ehTeste(c));
+      if(semEq.length) L.push({n:'w',k:'reg',t:`Revezamento A/B: sem equipe definida — ${semEq.map(c=>c.nome).join(', ')} (segue o gerador normal).`});
+      const ger=cs.find(c=>papelDe(c.funcao)==='gerente');
+      if(ger&&equipeDoColab(loja,ger)) cs.filter(c=>c.vr&&c!==ger&&c.equipe===ger.equipe).forEach(v=>L.push({n:'w',k:'reg',t:`Revezamento A/B: ${v.nome} (VR) está na mesma equipe da gerente — as duas folgam nos mesmos dias.`}));
     }
     // VR e gerente (24/11): não têm mais uma checagem dedicada aqui — a regra de cobertura
     // "gerente" (quando configurada como janela 'geral') já conta a VR via papelBateOuVR() e
@@ -1260,10 +1304,12 @@ function viewEquipes(){
     };
     h+=`<section class="store"><div class="store-head"><h2>${esc(loja.nome)}</h2></div>
     <div class="cov-grupos">${grupoCob('semana','Segunda a sexta')}${grupoCob('sabado','Sábado')}${grupoCob('domingo','Domingo e feriado')}</div>
-    <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>VR</th><th>Turno</th><th>Sexo</th><th>Loja</th><th>Férias no período</th><th></th></tr></thead><tbody>`;
+    ${secaoEquipesAB(loja,cs)}
+    <div class="tbl-wrap"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>VR</th>${loja.modeloEquipes?'<th>Equipe</th>':''}<th>Turno</th><th>Sexo</th><th>Loja</th><th>Férias no período</th><th></th></tr></thead><tbody>`;
     for(const c of cs){
       h+=`<tr><td><b>${esc(c.nome)}</b></td><td>${esc(c.funcao)}</td>
       <td><button class="btn${c.vr?' primary':''}" data-act="vr" data-c="${c.id}" title="Responsável pela loja quando a gerente não está — nunca folga no mesmo dia que ela">${c.vr?'VR ✓':'Marcar VR'}</button></td>
+      ${loja.modeloEquipes?`<td><span class="seg"><button class="b1" aria-pressed="${c.equipe==='A'}" data-act="equipe" data-c="${c.id}" data-e="A">A</button><button class="b2" aria-pressed="${c.equipe==='B'}" data-act="equipe" data-c="${c.id}" data-e="B">B</button></span></td>`:''}
       <td><span class="seg"><button class="b1" aria-pressed="${c.turno===1}" data-act="turno" data-c="${c.id}" data-t="1">Turno 1</button><button class="b2" aria-pressed="${c.turno===2}" data-act="turno" data-c="${c.id}" data-t="2">Turno 2</button></span></td>
       <td><span class="seg"><button class="bf" aria-pressed="${c.sexo==='F'}" data-act="sexo" data-c="${c.id}" data-s="F">F</button><button class="bf" aria-pressed="${c.sexo==='M'}" data-act="sexo" data-c="${c.id}" data-s="M">M</button></span></td>
       <td><select data-act="moveloja" data-c="${c.id}">${state.lojas.map(l=>`<option value="${l.id}"${l.id===c.loja?' selected':''}>${esc(l.nome)}</option>`).join('')}</select></td>
@@ -1418,6 +1464,10 @@ document.addEventListener('click',e=>{
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
   if(a==='gerar'){ doGerar(!!(state.semTeste&&state.semTeste[state.mes]),(state.periodos&&state.periodos[state.mes])||null); return; }
   if(a==='exportarExcel'){ exportarExcel(); return; }
+  if(a==='equipe'){ const c=state.colabs.find(x=>x.id===el.dataset.c); c.equipe=c.equipe===el.dataset.e?undefined:el.dataset.e; markDirty(); return; }
+  if(a==='modeloEquipesOn'){ state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes=Object.assign({},MODELO_EQUIPES_PADRAO); markDirty(); return; }
+  if(a==='modeloEquipesOff'){ if(!confirm('Desativar o revezamento A/B nesta loja? As equipes marcadas ficam guardadas.')) return; delete state.lojas.find(l=>l.id===el.dataset.l).modeloEquipes; markDirty(); return; }
+  if(a==='sugerirEquipes'){ const loja=state.lojas.find(l=>l.id===el.dataset.l); if(state.colabs.some(c=>c.loja===loja.id&&c.equipe)&&!confirm('Substituir a divisão atual pela sugestão do sistema?')) return; sugerirEquipes(loja); markDirty(); return; }
   if(a==='turno'){ state.colabs.find(c=>c.id===el.dataset.c).turno=+el.dataset.t; markDirty(); return; }
   if(a==='sexo'){ state.colabs.find(c=>c.id===el.dataset.c).sexo=el.dataset.s; markDirty(); return; }
   if(a==='toggleBH'){ state.usarBancoHoras=!state.usarBancoHoras; markDirty(); return; }
@@ -1473,6 +1523,20 @@ $('#loja').addEventListener('change',e=>{ ui.loja=e.target.value; render(); });
 $('#gerar').addEventListener('click',()=>doGerar(false));
 $('#gerarSem').addEventListener('click',()=>doGerar(true));
 $('#imprimir').addEventListener('click',()=>{ try{ window.print(); }catch(err){} });
+function secaoEquipesAB(loja,cs){
+  let h='<div class="cov-grupo" style="margin:10px 0"><h3>Revezamento Equipe A / Equipe B</h3>';
+  if(!loja.modeloEquipes) return h+`<p class="muted">Modelo de dezembro/janeiro: cada equipe tem gente dos dois turnos e elas se revezam de domingo a quarta.</p><button class="btn" data-act="modeloEquipesOn" data-l="${loja.id}">Ativar nesta loja (${fmtD(MODELO_EQUIPES_PADRAO.ini)} a ${fmtD(MODELO_EQUIPES_PADRAO.fim)})</button></div>`;
+  const m=loja.modeloEquipes;
+  h+=`<p class="muted">De ${fmtD(m.ini)} a ${fmtD(m.fim)}: na 1ª semana a Equipe A trabalha domingo, folga segunda, trabalha terça e folga quarta; a Equipe B faz o contrário. Na semana seguinte inverte. Quinta a sábado todo mundo trabalha. Depois de ${fmtD(m.fim)} volta o roteiro normal. Gere a escala de novo depois de mudar as equipes.</p>`;
+  const reais=cs.filter(c=>!ehTeste(c)); const grupos={};
+  reais.forEach(c=>{ const k=papelDe(c.funcao)+'|'+c.turno; const g=grupos[k]=grupos[k]||{nome:c.funcao+' — turno '+c.turno,A:0,B:0,sem:0}; if(c.equipe==='A')g.A++; else if(c.equipe==='B')g.B++; else g.sem++; });
+  const tot=t=>reais.filter(c=>c.equipe===t).length, sem=reais.filter(c=>c.equipe!=='A'&&c.equipe!=='B').length;
+  h+='<table class="list" style="max-width:520px"><thead><tr><th>Função / turno</th><th>A</th><th>B</th><th>Sem equipe</th></tr></thead><tbody>';
+  Object.keys(grupos).sort().forEach(k=>{ const g=grupos[k]; h+=`<tr><td>${esc(g.nome)}</td><td>${g.A}</td><td>${g.B}</td><td>${g.sem||''}</td></tr>`; });
+  h+=`<tr><td><b>Total</b></td><td><b>${tot('A')}</b></td><td><b>${tot('B')}</b></td><td><b>${sem||''}</b></td></tr></tbody></table>`;
+  h+=`<div style="margin-top:8px"><button class="btn primary" data-act="sugerirEquipes" data-l="${loja.id}">Sugerir divisão A/B</button> <button class="btn" data-act="modeloEquipesOff" data-l="${loja.id}">Desativar nesta loja</button></div></div>`;
+  return h;
+}
 function markDirty(){ state.dirty=true; save(); render(); }
 // Lê os campos De/Até: null = mês inteiro; {ini,fim} = período; false = preenchimento inválido.
 function lerPeriodo(){
