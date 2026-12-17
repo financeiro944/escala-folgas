@@ -232,6 +232,7 @@ table.list{ width:100%; border-collapse:collapse; min-width:640px; }
 </div>
 <div id="app" class="wrap" style="display:none">
   <div id="syncErr" class="banner no-print" style="display:none;background:var(--red-soft);border-color:var(--red)"><span>Não foi possível salvar no servidor agora (sem conexão?). O que você fizer continua só neste navegador até sincronizar de novo.</span></div>
+  <div id="conflitoErr" class="banner no-print" style="display:none;background:var(--red-soft);border-color:var(--red)"><span><b>Os dados foram alterados em outra tela</b> (outra aba, outro computador ou outra pessoa). Para não apagar o trabalho de ninguém, esta tela parou de salvar. Aperte <b>Ctrl+F5</b> para recarregar — o que você mudou aqui depois disso não foi salvo.</span></div>
   <header class="top">
     <div class="title">
       <h1>Escala de folgas</h1>
@@ -321,11 +322,16 @@ async function buscarEstadoRemoto(email,senha){
   if(!j.ok) throw new Error(j.erro||'E-mail ou senha incorretos.');
   return {state:j.state,leitor:!!j.leitor};
 }
+// Proteção de versão (17/12): manda a versão (rev) que esta tela carregou/salvou por último; o
+// servidor recusa se outra tela já tiver gravado depois (conflito) — assim uma tela com dados
+// antigos não apaga o que outra salvou.
+let revServidor=0, salvarBloqueado=false, salvando=false, salvarDeNovo=false;
 async function salvarEstadoRemoto(email,senha,st){
   // text/plain evita o preflight de CORS que o Apps Script não responde direito.
-  const r=await fetchComTempo(API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({email,senha,state:st})},90000);
+  const r=await fetchComTempo(API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({email,senha,state:st,baseRev:revServidor})},90000);
   const j=await r.json();
-  if(!j.ok) throw new Error(j.erro||'Falha ao salvar.');
+  if(!j.ok){ const e=new Error(j.erro||'Falha ao salvar.'); e.conflito=!!j.conflito; throw e; }
+  revServidor=j.rev; state.rev=j.rev;
 }
 function indicarSync(ok){ const el=document.getElementById('syncErr'); if(el) el.style.display=ok?'none':''; }
 
@@ -399,7 +405,15 @@ function save(){
   try{ localStorage.setItem(LS_KEY,JSON.stringify(state)); }catch(e){}
   const login=loginSalvo();
   if(!login) return;
-  salvarEstadoRemoto(login.email,login.senha,state).then(()=>indicarSync(true)).catch(()=>indicarSync(false));
+  if(salvarBloqueado) return;
+  // Uma gravação de cada vez, na ordem: se já tem uma indo, a próxima sai quando ela terminar
+  // (com o estado mais recente) — cliques rápidos não chegam fora de ordem.
+  if(salvando){ salvarDeNovo=true; return; }
+  salvando=true;
+  salvarEstadoRemoto(login.email,login.senha,state).then(()=>indicarSync(true)).catch(err=>{
+    if(err&&err.conflito){ salvarBloqueado=true; salvarDeNovo=false; const el=document.getElementById('conflitoErr'); if(el) el.style.display=''; window.scrollTo(0,0); }
+    else indicarSync(false);
+  }).finally(()=>{ salvando=false; if(salvarDeNovo){ salvarDeNovo=false; save(); } });
 }
 const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null};
 
@@ -1698,6 +1712,7 @@ async function entrar(email,senha){
     document.body.classList.toggle('leitor',leitor);
     if(leitor) ui.tab='escala';
     state = remoto || defaultState();
+    revServidor = (remoto&&remoto.rev)||0;
     state.feriadoEquipe = state.feriadoEquipe || {};
     state.periodos = state.periodos || {};
     state.lojas.forEach(l=>{ if(!l.inicio5x2) l.inicio5x2='2026-12-16'; }); // 16/12: início do 5x2 em todas as lojas
