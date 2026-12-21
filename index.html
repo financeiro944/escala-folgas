@@ -415,7 +415,7 @@ function save(){
     else indicarSync(false);
   }).finally(()=>{ salvando=false; if(salvarDeNovo){ salvarDeNovo=false; save(); } });
 }
-const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null,versoes:{},versaoMsg:''};
+const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null,versoes:{},versaoMsg:'',ferGoogle:null};
 
 /* datas */
 function parseISO(s){const [y,m,d]=s.split('-').map(Number);return new Date(Date.UTC(y,m-1,d));}
@@ -436,6 +436,38 @@ function diaDoComerciario(ano){
 // segue a regra de domingo — revezamento de metade da equipe trabalhando (ferPendente), com a
 // cobertura mínima de domingo e a folga no dia seguinte pra quem trabalhou. Escolhendo a equipe,
 // vale a escolha.
+// Feriados com nome (21/12): f.nome é opcional (feriados antigos não têm). Locais do Rio que o Google
+// não traz aparecem como sugestão junto da busca no Google Agenda.
+const FERIADOS_RJ=[{md:'01-20',nome:'São Sebastião (feriado municipal do Rio)'},{md:'04-23',nome:'São Jorge (feriado estadual RJ)'}];
+function nomeFeriado(iso){ const f=(state.feriados||[]).find(x=>x.data===iso); if(f&&f.nome) return f.nome;
+  if(iso===diaDoComerciario(+iso.slice(0,4))) return 'Dia do Comerciário'; if(iso.slice(5)==='01-01') return 'Ano Novo'; return ''; }
+const fmtFer=iso=>iso.split('-').reverse().join('/')+' ('+WD[parseISO(iso).getUTCDay()]+')';
+// Feriado novo num mês que já tem escala: a escala salva não muda; avisa antes.
+function confirmaFeriadoEmMesGerado(iso){ const E=state.escalas&&state.escalas[iso.slice(0,7)];
+  return !(E&&Object.keys(E).length)||confirm(`${fmtFer(iso)}: esse mês já tem escala gerada.\n\nA escala salva NÃO muda — as folgas continuam como estão. O dia passa a aparecer como feriado na tela e o feriado só entra na escala se alguém gerar esse mês de novo.\n\nCadastrar mesmo assim?`); }
+async function buscarFeriadosGoogle(){
+  const ano=+state.mes.slice(0,4); ui.ferGoogle={ano,carregando:true}; render();
+  try{ const j=await chamarAcao({action:'feriadosGoogle',ano}); if(!Array.isArray(j.feriados)) throw new Error('o servidor ainda não tem essa função (falta publicar a atualização).'); ui.ferGoogle={ano,lista:j.feriados}; }
+  catch(err){ ui.ferGoogle={ano,erro:err.message||String(err)}; }
+  render();
+}
+function secaoFeriadosGoogle(){
+  const g=ui.ferGoogle, ano=+state.mes.slice(0,4);
+  let h=`<div class="row" style="margin-top:14px"><button class="btn" data-act="ferGoogle">Buscar feriados de ${ano} no Google Agenda</button></div>`;
+  if(!g) return h;
+  if(g.carregando) return h+'<p class="muted">Buscando no Google Agenda…</p>';
+  if(g.erro) return h+`<p class="muted">Não consegui buscar: ${esc(g.erro)}</p>`;
+  const lista=g.lista.filter(x=>!x.comemorativa).map(x=>Object.assign({fonte:'Google'},x))
+    .concat(FERIADOS_RJ.map(x=>({data:g.ano+'-'+x.md,nome:x.nome,fonte:'Rio (local)'})))
+    .sort((a,b)=>a.data.localeCompare(b.data));
+  h+=`<p class="muted" style="max-width:72ch">Feriados de ${g.ano} no calendário "Feriados no Brasil" do Google, mais os locais do Rio que o Google não traz. Nada é cadastrado sozinho: clique em Adicionar nos que valem para as lojas. Os que já estão cadastrados aparecem marcados.</p>
+  <div class="tbl-wrap"><table class="list"><thead><tr><th>Data</th><th>Feriado</th><th>Origem</th><th></th></tr></thead><tbody>`;
+  for(const x of lista){
+    const ja=(state.feriados||[]).some(f=>f.data===x.data)||!!(infoFeriado(x.data)&&infoFeriado(x.data).computado);
+    h+=`<tr><td>${fmtFer(x.data)}</td><td>${esc(x.nome)}</td><td class="muted">${x.fonte}</td><td>${ja?'<span class="muted">já cadastrado</span>':`<button class="btn" data-act="addferGoogle" data-f="${x.data}" data-n="${esc(x.nome)}">+ Adicionar</button>`}</td></tr>`;
+  }
+  return h+'</tbody></table></div>';
+}
 function temEquipeFeriado(iso){ const eq=state&&state.feriadoEquipe&&state.feriadoEquipe[iso]; return !!eq&&Object.values(eq).some(Boolean); }
 function infoFeriado(iso){
   const ano=+iso.slice(0,4);
@@ -1342,7 +1374,7 @@ function viewEscala(v){
     <button class="btn no-print" data-act="listarVersoes" style="align-self:center">Versões salvas</button></div>${secaoVersoes()}
   <div class="legend"><span><b class="chip mk-T">T</b>Trabalha</span><span><b class="chip mk-F">F</b>Folga semanal</span><span><b class="chip mk-FER">F</b>Folga em feriado (não conta como 5x2)</span><span><b class="chip mk-C">C</b>Folga compensatória</span><span><b class="chip mk-D">F</b>Folga não concedida em dezembro (trabalha, compensa em janeiro)</span><span><b class="chip mk-K">F</b>Folga de compensação de dezembro</span><span><b class="chip mk-P">−1h</b>Saída antecipada (turno 1) ou entrada mais tarde (turno 2)</span><span><b class="chip mk-V">Fér</b>Férias</span><span><b class="chip mk-ok">OK</b>Cobertura mínima atendida</span><span><b class="chip mk-alerta">⚠</b>Abaixo do mínimo</span><span class="nome-t1">● Turno 1</span><span class="nome-t2">● Turno 2</span><span>Toque em um dia para alterar.</span></div>
   <div class="grid-wrap"><table class="grid"><thead><tr><th class="name">${esc(loja.nome)}</th>`;
-  for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?(d.ferPendente?'<span class="fer" title="Feriado sem equipe escolhida na aba Regras e feriados: segue a regra de domingo">feriado*</span>':'<span class="fer">feriado</span>'):''}</th>`;
+  for(const d of dias) h+=`<th class="${d.dow===0?'sun':''}"><span class="wd">${WD[d.dow]}</span><span class="dn">${pad(d.d)}</span>${d.fer?(d.ferPendente?'<span class="fer" title="Feriado sem equipe escolhida na aba Regras e feriados: segue a regra de domingo">feriado*</span>':`<span class="fer" title="${esc(nomeFeriado(d.iso))}">feriado</span>`):''}</th>`;
   // Totais por pessoa (25/11, pedido do Stênio): 3 colunas no fim da tabela — dias
   // trabalhados, folgas (semanal + compensatória, sem contar férias) e folgas de domingo.
   h+='<th class="tot">Trabalhou</th><th class="tot">Folgas 5X2</th><th class="tot">Folgas dom.</th>';
@@ -1526,7 +1558,7 @@ function viewFeriadoEquipes(){
   <p class="muted" style="max-width:72ch">Em feriado só quem está marcado como Turno 1 ou Turno 2 aqui embaixo trabalha (normalmente metade de cada turno) — nos horários de feriado das regras acima. Quem fica em "Não trabalha" folga nesse dia, e essa folga já conta como uma das folgas da semana da pessoa.</p>`;
   for(const f of state.feriados.slice().sort((a,b)=>a.data.localeCompare(b.data))){
     const iso=f.data;
-    h+=`<h3 style="margin:18px 0 8px">${esc(iso.split('-').reverse().join('/'))}</h3>`;
+    h+=`<h3 style="margin:18px 0 8px">${esc(fmtFer(iso))}${f.nome?' — '+esc(f.nome):''}</h3>`;
     if(f.fechado){ h+='<p class="muted">Loja fechada — ninguém trabalha nesse dia.</p>'; continue; }
     const eq=state.feriadoEquipe[iso]||{};
     for(const loja of state.lojas){
@@ -1567,10 +1599,14 @@ function viewRegras(){
   <li>O horário de almoço fica a combinar entre a equipe.</li></ul>
   <p class="muted">Regras trabalhistas e da convenção coletiva dos comerciários devem ser validadas pelo jurídico antes do uso.</p></section>
   <section class="sec"><h2>Feriados</h2><p class="muted">Na maioria dos feriados a loja funciona com equipe reduzida (igual domingo — ver "Equipe de cada feriado" abaixo), e quem trabalhar folga no dia seguinte. Só no Natal e no Dia do Comerciário a loja fecha de vez — ninguém trabalha, sem checagem de cobertura nesse dia.</p>
-  <div class="fer-list">${state.feriados.slice().sort((a,b)=>a.data.localeCompare(b.data)).map(f=>`<span>${f.data.split('-').reverse().join('/')}<button class="btn" data-act="ferFechado" data-f="${f.data}">${f.fechado?'Loja fechada':'Equipe reduzida'}</button><button data-act="delfer" data-f="${f.data}" aria-label="Remover feriado ${f.data}">×</button></span>`).join('')||'<span class="muted">Nenhum feriado cadastrado.</span>'}
+  <div class="fer-list">${state.feriados.slice().sort((a,b)=>a.data.localeCompare(b.data)).map(f=>`<span>${fmtFer(f.data)}${f.nome?' — '+esc(f.nome):''}<button class="btn" data-act="ferFechado" data-f="${f.data}">${f.fechado?'Loja fechada':'Equipe reduzida'}</button><button data-act="delfer" data-f="${f.data}" aria-label="Remover feriado ${f.data}">×</button></span>`).join('')||'<span class="muted">Nenhum feriado cadastrado.</span>'}
   <span class="muted">Dia do Comerciário ${y}: ${diaDoComerciario(y).split('-').reverse().join('/')} (loja fechada, calculado automaticamente)</span>
   <span class="muted">Dia do Comerciário ${y+1}: ${diaDoComerciario(y+1).split('-').reverse().join('/')} (loja fechada, calculado automaticamente)</span></div>
-  <div class="row"><label class="field">Novo feriado<input type="date" id="novofer" value="${y}-${pad(m)}-01"></label><button class="btn" data-act="addfer">Adicionar feriado (equipe reduzida)</button></div></section>
+  <div class="row"><label class="field">Data<input type="date" id="novofer" value="${y}-${pad(m)}-01"></label>
+    <label class="field">Nome (opcional)<input type="text" id="novofernome" maxlength="80" placeholder="Ex.: São Sebastião"></label>
+    <label class="field">Na loja<select id="novofertipo"><option value="reduzida">Equipe reduzida</option><option value="fechada">Loja fechada</option></select></label>
+    <button class="btn" data-act="addfer">Adicionar feriado</button></div>
+  ${secaoFeriadosGoogle()}</section>
   ${viewFeriadoEquipes()}
   <section class="sec"><h2>Integração com o Pontomais</h2><p>Nesta fase a integração será somente de leitura: colaboradores, lojas, funções, férias, afastamentos e saldo do banco de horas. Nada é alterado no Pontomais. O token ficará guardado num Google Apps Script intermediário, nunca nesta página.</p></section>
   <section class="sec"><h2>Conta e dados</h2><p class="muted">Os dados ficam salvos no servidor (Google), compartilhados entre quem acessar com a senha. Este botão apaga TUDO (lojas, colaboradores, escalas, feriados) desta conta — não dá pra desfazer.</p><button class="btn" data-act="reset">Apagar todos os dados desta conta</button></section>`;
@@ -1627,7 +1663,11 @@ document.addEventListener('click',e=>{
   if(a==='cobAdd'){ const loja=state.lojas.find(l=>l.id===el.dataset.l); (loja.cob[el.dataset.g]=loja.cob[el.dataset.g]||[]).push({janela:'geral',papel:'_total',min:0}); markDirty(); return; }
   if(a==='cobDel'){ const loja=state.lojas.find(l=>l.id===el.dataset.l); loja.cob[el.dataset.g].splice(+el.dataset.i,1); markDirty(); return; }
   if(a==='delfer'){ state.feriados=state.feriados.filter(f=>f.data!==el.dataset.f); delete state.feriadoEquipe[el.dataset.f]; markDirty(); return; }
-  if(a==='addfer'){ const v=$('#novofer').value; if(v&&!state.feriados.some(f=>f.data===v)) state.feriados.push({data:v,fechado:false}); markDirty(); return; }
+  if(a==='addfer'){ const v=$('#novofer').value; if(!v||state.feriados.some(f=>f.data===v)) return; if(!confirmaFeriadoEmMesGerado(v)) return;
+    const nome=($('#novofernome').value||'').trim().slice(0,80); const f={data:v,fechado:$('#novofertipo').value==='fechada'}; if(nome) f.nome=nome; state.feriados.push(f); markDirty(); return; }
+  if(a==='addferGoogle'){ const v=el.dataset.f; if(!v||state.feriados.some(f=>f.data===v)) return; if(!confirmaFeriadoEmMesGerado(v)) return;
+    state.feriados.push({data:v,fechado:false,nome:el.dataset.n}); markDirty(); return; }
+  if(a==='ferGoogle'){ buscarFeriadosGoogle(); return; }
   if(a==='ferFechado'){ const f=state.feriados.find(x=>x.data===el.dataset.f); if(f){ f.fechado=!f.fechado; markDirty(); } return; }
   if(a==='ferEquipe'){
     const f=el.dataset.f, c=el.dataset.c, t=+el.dataset.t;
