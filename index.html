@@ -1392,6 +1392,7 @@ function viewEscala(v){
     <span class="item ${nSeq?'bad':'good'}"><span class="big">${nSeq}</span>sequências acima de 7 dias</span>
     <span class="item"><span class="big">${totF}</span>folgas de banco de horas</span>
     <span class="item"><span class="big">${fmtH(totP)}</span>em horas parciais</span>
+    <button class="btn no-print" data-act="pdfEscala" style="align-self:center" title="Folha A4 deitada: escala na 1ª folha, cobertura na 2ª">Gerar PDF</button>
     <button class="btn no-print" data-act="exportarExcel" style="align-self:center">Exportar Excel</button>
     <button class="btn primary no-print" data-act="salvarVersao" style="align-self:center" title="Guarda esta versão da escala desta loja no Firebase e baixa um arquivo HTML para enviar">Salvar escala</button>
     <button class="btn no-print" data-act="listarVersoes" style="align-self:center">Versões salvas</button></div>${secaoVersoes()}
@@ -1784,6 +1785,7 @@ document.addEventListener('click',e=>{
   if(!el){ if(!pop.contains(e.target)) closePop(); return; }
   if(el.classList.contains('tab')){ ui.tab=el.dataset.tab; closePop(); render(); return; }
   const a=el.dataset.act;
+  if(a==='pdfEscala'){ pdfEscala(); return; } // PDF é só leitura: leitor também pode
   if(leitor) return; // só visualização: nenhum botão de ação funciona
   if(a==='cell'){ e.stopPropagation(); openPop(el); return; }
   if(a==='set'&&ui.pop){ const x=state.escalas[state.mes][ui.pop.c][ui.pop.d]; x.s=el.dataset.s; x.p=x.s==='P'?+el.dataset.p:0; save(); closePop(); render(); return; }
@@ -1981,6 +1983,55 @@ function exportarExcel(){
 // Arquivo HTML da escala de UMA loja (17/12, refeito no mesmo dia a pedido do Stênio: tem que ficar
 // IGUAL à tela). Copia a legenda e a grade que estão na tela agora (#main) junto com o CSS do próprio
 // app, numa página sozinha, sem script, só leitura — pra mandar por WhatsApp/e-mail.
+// PDF da escala (21/12, pedido do Stênio): A4 deitado, folha 1 = escala inteira (pessoas), folha 2 =
+// cobertura (totais por função, presentes por regra, cobertura do dia). Copia a grade que está na
+// tela (mesmo visual), abre numa janela própria e reduz cada folha até caber inteira; o navegador
+// abre a impressão já em A4 horizontal — escolher "Salvar como PDF". Leitor também pode usar.
+function pdfEscala(){
+  const main=document.getElementById('main');
+  const grade=main&&main.querySelector('.grid-wrap .grid'); if(!grade){ alert('Abra a escala de uma loja primeiro.'); return; }
+  const loja=state.lojas.find(l=>l.id===ui.loja); const [y,m]=state.mes.split('-').map(Number);
+  const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n');
+  const leg=main.querySelector('.legend'); let legHTML='';
+  if(leg){ const c=leg.cloneNode(true); [...c.children].forEach(sp=>{ if(/Toque em um dia/.test(sp.textContent)) sp.remove(); }); legHTML=c.outerHTML; }
+  const w=window.open('','_blank'); if(!w){ alert('O navegador bloqueou a janela do PDF. Permita pop-ups para este site e tente de novo.'); return; }
+  w.document.open(); w.document.write(htmlPdfEscala(grade.outerHTML,legHTML,css,loja,y,m)); w.document.close();
+}
+// Monta o documento do PDF a partir do HTML da grade (texto), separado pra poder testar fora do navegador.
+function htmlPdfEscala(gradeHTML,legHTML,css,loja,y,m){
+  const e2=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const g=gradeHTML.replace(/ data-act="[^"]*"/g,'').replace(/ title="[^"]*"/g,'');
+  const t1=g.replace(/<tfoot>[\s\S]*<\/tfoot>/,'');
+  // folha 2: sem as pessoas e sem as colunas de totais por pessoa (Trabalhou / Folgas)
+  const t2=g.replace(/<tbody>[\s\S]*<\/tbody>/,'').replace(/<th class="tot">[^<]*<\/th>/g,'').replace(/(<td class="na">—<\/td>){3}<\/tr>/g,'</tr>');
+  const titulo=`Escala ${loja.nome} - ${MESES[m-1]} ${y}`;
+  const cab=sub=>`<div class="cabec"><h1>Escala de folgas — ${e2(loja.nome)}</h1><p>${MESES[m-1]} de ${y}${sub?' · '+sub:''}</p></div>`;
+  return `<!DOCTYPE html><html lang="pt-BR" data-theme="light"><head><meta charset="UTF-8"><title>${e2(titulo)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&display=swap" rel="stylesheet">
+<style>${css}
+@page{ size:A4 landscape; margin:7mm; }
+html,body{ margin:0; background:#fff; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.pg{ width:max-content; transform-origin:top left; }
+.pg + .pg{ break-before:page; page-break-before:always; }
+.grid *{ cursor:default !important; }
+.grid .name,.grid thead th,tfoot td{ position:static !important; }
+.cabec h1{ margin:0 0 2px; font-size:20px; color:var(--red); } .cabec p{ margin:0 0 8px; color:var(--muted); font-size:12px; }
+.legend{ margin:0 0 8px; }
+.aviso{ font:14px sans-serif; padding:14px; background:#fff6d6; border-bottom:1px solid #e5c76b; }
+@media print{ .aviso{ display:none; } }
+</style></head><body>
+<div class="aviso">Na janela de impressão, escolha <b>Salvar como PDF</b> em "Destino". O papel já vem em A4 horizontal.</div>
+<div class="pg">${cab('')}${legHTML}${t1}</div>
+<div class="pg">${cab('Cobertura')}${t2}</div>
+<script>
+function ajustar(){
+  var mm=96/25.4, W=(297-14)*mm-2, H=(210-14)*mm-4;
+  document.querySelectorAll('.pg').forEach(function(p){ p.style.zoom=1; var z=Math.min(1,W/p.scrollWidth,H/p.scrollHeight); p.style.zoom=z; });
+}
+function pronto(){ ajustar(); setTimeout(function(){ window.focus(); window.print(); },250); }
+if(document.fonts&&document.fonts.ready) document.fonts.ready.then(pronto); else window.onload=pronto;
+<\/script></body></html>`;
+}
 function htmlEscalaParaEnviar(loja,quando){
   const main=document.getElementById('main');
   const grade=main&&main.querySelector('.grid-wrap'); if(!grade) return null;
