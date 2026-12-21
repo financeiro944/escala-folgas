@@ -1405,7 +1405,7 @@ function viewEscala(v){
   // pra separar os turnos, então a tabela não agrupa mais por turno, só ordena por função.
   const ORDEM_PAPEL=['gerente','vendedor','caixa','estoquista'];
   const prioridadePapel=c=>{ const i=ORDEM_PAPEL.indexOf(papelDe(c.funcao)); return i===-1?ORDEM_PAPEL.length:i; };
-  const csOrdenado=[...cs].sort((a,b)=>prioridadePapel(a)-prioridadePapel(b)||a.turno-b.turno||a.nome.localeCompare(b.nome));
+  const csOrdenado=[...cs].sort((a,b)=>prioridadePapel(a)-prioridadePapel(b)||a.nome.localeCompare(b.nome,'pt-BR',{sensitivity:'base'})); // 21/12: dentro da função, ordem alfabética (só exibição)
   for(const c of csOrdenado){
     const inf=v.colab[c.id]||{err:0,warn:0};
     h+=`<tr class="t${c.turno}"><td class="name${inf.err?' flag':''}"><span class="n">${esc(c.nome)}</span><span class="m"><span>${esc(c.funcao)}</span>${c.equipe?`<span class="bh" title="Equipe do revezamento A/B">Equipe ${c.equipe}</span>`:""}${c.saldo>0?`<span class="bh">BH ${fmtH(c.saldo)}</span>`:''}</span></td>`;
@@ -1787,7 +1787,7 @@ function tabelaEscala(loja){
   // verde = turno 1, azul = turno 2. Sem mais a linha divisória por turno.
   const ORDEM_PAPEL=['gerente','vendedor','caixa','estoquista'];
   const prioridadePapel=c=>{ const i=ORDEM_PAPEL.indexOf(papelDe(c.funcao)); return i===-1?ORDEM_PAPEL.length:i; };
-  const csOrdenado=[...cs].sort((a,b)=>prioridadePapel(a)-prioridadePapel(b)||a.turno-b.turno||a.nome.localeCompare(b.nome));
+  const csOrdenado=[...cs].sort((a,b)=>prioridadePapel(a)-prioridadePapel(b)||a.nome.localeCompare(b.nome,'pt-BR',{sensitivity:'base'})); // 21/12: dentro da função, ordem alfabética (só exibição)
   let h=`<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;border-color:${LINHA};font-family:Calibri,Arial,sans-serif;font-size:11pt">
     <tr><th style="background:${CINZA};text-align:left;padding:6px 10px">${esc2(loja.nome)} — ${esc2(MESES[m-1])} de ${y}</th>`;
   for(const d of dias) h+=`<th style="background:${d.dow===0?SUN:CINZA};padding:4px 2px">${WD[d.dow]}<br>${pad(d.d)}${d.fer?`<br><span style="color:#c8102e;font-size:9pt">feriado</span>`:''}</th>`;
