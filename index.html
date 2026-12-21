@@ -989,6 +989,8 @@ function gerarCore(per){
         // Estendido (16/12, tarde): vale pra TODA semana, não só a cortada, e o feriado fechado
         // (Natal) também não conta — senão a semana do Natal ficava só com Natal + domingo e todo
         // mundo trabalhando segunda a quinta inteira.
+        // Saara (21/12): loja fechada aos domingos tem a folga livre só de terça a quinta — segunda é folga só
+        // de quem trabalhou num domingo aberto (fim de ano), e essa já vem da regra do dia seguinte.
         const dfLoja=!!loja.domingoFechado&&fora===null;
         const parcial=sem.dias.length<7&&fora===null;
         const jaTem=sem.dias.filter(d=>ehFolga(E[c.id][d.iso])&&!d.fer&&!(dfLoja&&d.dow===0)&&!(dfLoja&&protegidas.has(c.id+'|'+d.iso))).length+(fora||0); // loja fechada aos domingos: a folga pós-domingo aberto não é a folga 5x2 (18/12) // folga em feriado NÃO é folga 5x2
@@ -1002,7 +1004,7 @@ function gerarCore(per){
         // folga). Com 2+ folgas a dar, escolhe o PAR de dias junto (soma das pontuações, a 2ª já
         // contando com a 1ª marcada) e depois segue o laço normal pro que faltar.
         if(loja.modeloEquipes&&faltam>=2){
-          const cands=sem.dias.filter(d=>!(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T'||(terQui&&(d.dow<2||d.dow>4))));
+          const cands=sem.dias.filter(d=>!(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T'||((terQui||dfLoja)&&(d.dow<2||d.dow>4))));
           let par=null,bp=Infinity;
           for(const d1 of cands){ const s1=pontuar(E,dias,loja,cs,c,d1,paresDevemDiferir); E[c.id][d1.iso].s='F';
             for(const d2 of cands){ if(d2===d1) continue; const s2=pontuar(E,dias,loja,cs,c,d2,paresDevemDiferir); if(s1+s2<bp){bp=s1+s2;par=[d1,d2];} }
@@ -1012,7 +1014,7 @@ function gerarCore(per){
         }
         for(let n=0;n<faltam;n++){
           let best=null,bs=Infinity;
-          for(const d of sem.dias){ if(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T'||(terQui&&(d.dow<2||d.dow>4))) continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
+          for(const d of sem.dias){ if(proibidaFolga(d)||bloqueada5x2(loja,d)||E[c.id][d.iso].s!=='T'||((terQui||dfLoja)&&(d.dow<2||d.dow>4))) continue; const sc=pontuar(E,dias,loja,cs,c,d,paresDevemDiferir); if(sc<bs){bs=sc;best=d;} }
           // na semana incompleta a folga é um extra, não obrigação legal: não vale a pena
           // furar a cobertura mínima só para aliviar uma sequência (por isso só na cheia).
           // Semana cortada de loja fechada aos domingos: a folga livre extra respeita a cobertura (se só
