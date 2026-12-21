@@ -254,6 +254,8 @@ table.list{ width:100%; border-collapse:collapse; min-width:640px; }
     <button class="tab" role="tab" data-tab="equipes">Equipes e cobertura</button>
     <button class="tab" role="tab" data-tab="banco">Banco de horas</button>
     <button class="tab" role="tab" data-tab="regras">Regras e feriados</button>
+    <button class="tab" role="tab" data-tab="freqDia">Frequência do dia</button>
+    <button class="tab" role="tab" data-tab="freqMes">Frequência do mês</button>
   </nav>
   <main id="main" class="panel"></main>
 </div>
@@ -415,7 +417,7 @@ function save(){
     else indicarSync(false);
   }).finally(()=>{ salvando=false; if(salvarDeNovo){ salvarDeNovo=false; save(); } });
 }
-const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null,versoes:{},versaoMsg:'',ferGoogle:null};
+const ui={tab:'escala',loja:null,pop:null,novidades:{},novidadesCarregando:null,versoes:{},versaoMsg:'',ferGoogle:null,freq:{},freqDia:null,freqLoja:''};
 
 /* datas */
 function parseISO(s){const [y,m,d]=s.split('-').map(Number);return new Date(Date.UTC(y,m-1,d));}
@@ -1372,7 +1374,7 @@ function render(){
   $('#loja').parentElement.style.display=(ui.tab==='escala'||ui.tab==='banco'||ui.tab==='equipes')?'':'none';
   const v=validar();
   main.innerHTML=(state.dirty&&state.escalas[state.mes]?`<div class="banner no-print"><span>Equipes, cobertura, saldos ou feriados mudaram depois da última geração.</span><button class="btn" data-act="gerar">Gerar escala novamente</button></div>`:'')
-    +({escala:viewEscala,equipes:viewEquipes,banco:viewBanco,regras:viewRegras}[ui.tab])(v);
+    +({escala:viewEscala,equipes:viewEquipes,banco:viewBanco,regras:viewRegras,freqDia:viewFreqDia,freqMes:viewFreqMes}[ui.tab])(v);
 }
 function viewEscala(v){
   const E=state.escalas[state.mes]; const [y,m]=state.mes.split('-').map(Number);
@@ -1598,6 +1600,123 @@ function viewFeriadoEquipes(){
   }
   return h+'</section>';
 }
+/* ===== Frequência (21/12, pedido do Stênio) =====
+   Cruza a escala com a primeira batida do dia no Pontomais (ação 'frequencia' do servidor, só
+   leitura). Atraso = entrada mais de 10 min depois do previsto; quem não bateu ponto só é apontado
+   1h10 depois da entrada prevista (antes disso fica "aguardando"). Horário de entrada da conferência
+   é separado do horário de turno da escala (não muda nenhuma escala): padrão abaixo, tirado do ponto
+   real de 21/11 a 20/12/2026 (turno 2 seg-sex entra 12:00; Barra e Saara diferentes), ajustável por
+   loja (loja.freqEntrada) e por pessoa (colab.entradaPonto, seg-sáb). Feriado usa o horário de domingo. */
+const FREQ_TOL=10, FREQ_CONF=70;
+const FREQ_PADRAO={
+  _:{semana:{1:520,2:720},sabado:{1:520,2:660},domingo:{1:600,2:660}},
+  barra:{semana:{1:600,2:820},sabado:{1:600,2:700},domingo:{1:600,2:600}},
+  coresdosaara:{semana:{1:540,2:540},sabado:{1:540,2:540},domingo:{1:540,2:540}},
+  copacolor:{domingo:{2:600}}, decolores:{domingo:{2:600}}, nusadua:{domingo:{2:600}}
+};
+const TIPOS_FREQ=[['semana','Segunda a sexta'],['sabado','Sábado'],['domingo','Domingo e feriado']];
+const normNome=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+function hojeLocal(){ const d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function agoraMin(){ const d=new Date(); return d.getHours()*60+d.getMinutes(); }
+function tipoDiaFreq(iso){ const dw=parseISO(iso).getUTCDay(), f=infoFeriado(iso); return (dw===0||(f&&!f.fechado))?'domingo':dw===6?'sabado':'semana'; }
+function entradaLoja(loja,tipo,turno){
+  const cfg=loja.freqEntrada&&loja.freqEntrada[tipo]&&loja.freqEntrada[tipo][turno]; if(cfg!=null) return cfg;
+  const p=FREQ_PADRAO[loja.id]&&FREQ_PADRAO[loja.id][tipo]&&FREQ_PADRAO[loja.id][tipo][turno]; if(p!=null) return p;
+  return FREQ_PADRAO._[tipo][turno]!=null?FREQ_PADRAO._[tipo][turno]:FREQ_PADRAO._[tipo][1];
+}
+function entradaPrevista(loja,c,iso){ const tipo=tipoDiaFreq(iso);
+  if(c.entradaPonto!=null&&tipo!=='domingo') return c.entradaPonto; return entradaLoja(loja,tipo,c.turno); }
+function ordenaPorFuncao(cs){ const O=['gerente','vendedor','caixa','estoquista']; const pr=c=>{ const i=O.indexOf(papelDe(c.funcao)); return i===-1?O.length:i; };
+  return [...cs].sort((a,b)=>pr(a)-pr(b)||a.nome.localeCompare(b.nome,'pt-BR',{sensitivity:'base'})); }
+function dadosPonto(ini,fim){ const k=ini+'|'+fim; if(ui.freq[k]) return ui.freq[k];
+  const x=ui.freq[k]={carregando:true};
+  chamarAcao({action:'frequencia',ini,fim}).then(r=>{ if(!r.entradas) throw new Error('o servidor ainda não tem essa função (falta publicar a atualização).'); r.cad=new Set(r.cadastrados||[]); ui.freq[k]={r}; })
+    .catch(e=>{ ui.freq[k]={erro:e.message}; }).finally(()=>{ if(ui.tab==='freqDia'||ui.tab==='freqMes') render(); });
+  return x; }
+function statusPonto(loja,c,iso,r){
+  const E=state.escalas[iso.slice(0,7)]; const cel=E&&E[c.id]&&E[c.id][iso];
+  if(!cel) return {k:'semescala'}; if(!trabalha(cel)) return {k:'folga'};
+  const prev=entradaPrevista(loja,c,iso), n=normNome(c.nome), ent=r.entradas[n]&&r.entradas[n][iso], hoje=hojeLocal();
+  const parcial=cel.s==='P';
+  if(ent!=null){ const at=ent-prev; return {k:at>FREQ_TOL?'atraso':'ok',prev,ent,at,parcial}; }
+  if(iso>hoje) return {k:'futuro',prev};
+  if(iso===hoje&&agoraMin()<prev+FREQ_CONF) return {k:'aguarda',prev,conf:prev+FREQ_CONF,parcial};
+  if(!r.cad.has(n)) return {k:'semcad',prev};
+  return {k:'falta',prev,parcial};
+}
+function cabecFreq(titulo,extra){
+  return `<section class="sec" style="max-width:1000px"><h2>${titulo}</h2><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">${extra}
+  <select data-act="freqLoja"><option value="">Todas as lojas</option>${state.lojas.map(l=>`<option value="${l.id}"${ui.freqLoja===l.id?' selected':''}>${esc(l.nome)}</option>`).join('')}</select>
+  <button class="btn" data-act="freqAtualizar">Atualizar</button></div>`;
+}
+function avisoCarga(x){ if(x.carregando) return '<p class="muted">Buscando as batidas no Pontomais...</p>'; if(x.erro) return `<p style="color:#b42318">Não consegui buscar o ponto: ${esc(x.erro)}</p>`; return ''; }
+const ROTULO_PONTO={atraso:'Atrasou',falta:'Não bateu ponto',aguarda:'Aguardando',semcad:'Sem cadastro no Pontomais',ok:'No horário'};
+function viewFreqDia(){
+  const dia=ui.freqDia||hojeLocal(); const x=dadosPonto(dia,dia);
+  let h=cabecFreq('Frequência do dia',`<input type="date" data-act="freqData" value="${dia}"> <span class="muted">${WDL[parseISO(dia).getUTCDay()]}${infoFeriado(dia)?' · feriado'+(nomeFeriado(dia)?': '+esc(nomeFeriado(dia)):''):''}</span>`);
+  h+=`<p class="muted" style="margin-top:0">Atraso = entrada mais de ${FREQ_TOL} min depois do horário previsto. Quem não bateu ponto só aparece 1h10 depois da entrada do turno. Só entra quem está escalado para trabalhar no dia (folga, férias e afastamento não aparecem).</p>`;
+  if(x.carregando||x.erro) return h+avisoCarga(x)+'</section>';
+  const r=x.r; const tot={atraso:0,falta:0,aguarda:0,semcad:0,ok:0};
+  let corpo='';
+  for(const loja of state.lojas.filter(l=>!ui.freqLoja||l.id===ui.freqLoja)){
+    const cs=ordenaPorFuncao(state.colabs.filter(c=>c.loja===loja.id&&!ehTeste(c)));
+    const fer=infoFeriado(dia);
+    if(fer&&fer.fechado){ corpo+=`<h3>${esc(loja.nome)}</h3><p class="muted">Loja fechada (feriado).</p>`; continue; }
+    if(!state.escalas[dia.slice(0,7)]){ corpo+=`<h3>${esc(loja.nome)}</h3><p class="muted">A escala de ${MESES[+dia.slice(5,7)-1]} ainda não foi gerada.</p>`; continue; }
+    const linhas=[]; let ok=0, escalados=0;
+    cs.forEach(c=>{ const s=statusPonto(loja,c,dia,r); if(s.k==='folga'||s.k==='semescala'||s.k==='futuro') return; escalados++; tot[s.k]++;
+      if(s.k==='ok'){ ok++; return; } linhas.push({c,s}); });
+    if(!escalados) continue;
+    corpo+=`<h3 style="margin-bottom:6px">${esc(loja.nome)} <span class="muted" style="font-weight:400;font-size:14px">· ${escalados} escalados, ${ok} no horário</span></h3>`;
+    if(!linhas.length){ corpo+='<p class="muted" style="margin-top:0">Nenhum atraso ou falta.</p>'; continue; }
+    corpo+=`<div class="tbl-wrap" style="margin-bottom:14px"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th>Entrada prevista</th><th>Entrada</th><th>Situação</th></tr></thead><tbody>`;
+    linhas.forEach(({c,s})=>{ const sit=s.k==='atraso'?`<b style="color:#b42318">Atrasou ${s.at} min</b>`:s.k==='falta'?'<b style="color:#b42318">Não bateu ponto</b>':s.k==='aguarda'?`<span class="muted">Aguardando (confere às ${hm(s.conf)})</span>`:`<span class="muted">${ROTULO_PONTO[s.k]}</span>`;
+      corpo+=`<tr><td>${esc(c.nome)}</td><td>${esc(c.funcao)} · turno ${c.turno}${s.parcial?' · parcial':''}</td><td>${hm(s.prev)}</td><td>${s.ent!=null?hm(s.ent):'—'}</td><td>${sit}</td></tr>`; });
+    corpo+='</tbody></table></div>';
+  }
+  h+=`<p><b style="color:#b42318">${tot.atraso} atraso(s)</b> · <b style="color:#b42318">${tot.falta} sem batida</b> · ${tot.aguarda} aguardando · ${tot.ok} no horário${tot.semcad?` · <span class="muted">${tot.semcad} sem cadastro no Pontomais</span>`:''}</p>`;
+  h+=corpo+secaoHorariosFreq()+'</section>';
+  return h;
+}
+function secaoHorariosFreq(){
+  let h=`<details style="margin-top:22px"><summary><b>Horários de entrada usados na conferência</b> <span class="muted">(não mudam a escala)</span></summary>
+  <p class="muted">Vieram do ponto real de 21/11 a 20/12/2026. Ajuste se algum estiver errado. Quem tem horário próprio aparece na aba Frequência do mês.</p>
+  <div class="tbl-wrap"><table class="list"><thead><tr><th>Loja</th>${TIPOS_FREQ.map(t=>`<th>${t[1]}<br><span class="muted" style="font-weight:400">turno 1 / turno 2</span></th>`).join('')}</tr></thead><tbody>`;
+  for(const loja of state.lojas.filter(l=>!ui.freqLoja||l.id===ui.freqLoja)){
+    const tem2=state.colabs.some(c=>c.loja===loja.id&&c.turno===2);
+    h+=`<tr><td>${esc(loja.nome)}</td>${TIPOS_FREQ.map(([t])=>`<td>${[1,2].filter(n=>n===1||tem2).map(n=>`<input type="time" data-act="freqEnt" data-l="${loja.id}" data-t="${t}" data-n="${n}" value="${hm(entradaLoja(loja,t,n))}" style="width:100px">`).join(' ')}</td>`).join('')}</tr>`;
+  }
+  return h+'</tbody></table></div></details>';
+}
+function viewFreqMes(){
+  const [y,m]=state.mes.split('-').map(Number); const ini=state.mes+'-01'; const ult=state.mes+'-'+pad(new Date(Date.UTC(y,m,0)).getUTCDate());
+  const hoje=hojeLocal(); const fim=ult<hoje?ult:hoje;
+  let h=cabecFreq(`Frequência do mês — ${MESES[m-1]} de ${y}`,'<span class="muted">Mês escolhido no topo da página.</span>');
+  if(ini>hoje) return h+'<p class="muted">Esse mês ainda não começou.</p></section>';
+  if(!state.escalas[state.mes]) return h+'<p class="muted">A escala desse mês ainda não foi gerada.</p></section>';
+  const x=dadosPonto(ini,fim); if(x.carregando||x.erro) return h+avisoCarga(x)+'</section>';
+  const r=x.r; const dias=[]; for(let d=ini; d<=fim; d=diaMenos(d,-1)) dias.push(d);
+  h+=`<p class="muted" style="margin-top:0">De ${fmtFer(ini).replace(/ \(.*/,'')} a ${fmtFer(fim).replace(/ \(.*/,'')}. Atraso = mais de ${FREQ_TOL} min depois do previsto. "Entrada típica" é a mediana das entradas de segunda a sábado; quando ela fica longe do horário previsto, dá para usar como horário próprio da pessoa.</p>`;
+  for(const loja of state.lojas.filter(l=>!ui.freqLoja||l.id===ui.freqLoja)){
+    const cs=ordenaPorFuncao(state.colabs.filter(c=>c.loja===loja.id&&!ehTeste(c)));
+    let linhas='', tA=0, tF=0;
+    cs.forEach(c=>{ let esc_=0,at=0,minAt=0,fal=0,semc=false; const ents=[];
+      dias.forEach(d=>{ const s=statusPonto(loja,c,d,r); if(['folga','semescala','futuro','aguarda'].includes(s.k)) return; esc_++;
+        if(s.k==='atraso'){ at++; minAt+=s.at; } if(s.k==='falta') fal++; if(s.k==='semcad') semc=true;
+        if(s.ent!=null&&tipoDiaFreq(d)!=='domingo') ents.push(s.ent); });
+      if(!esc_) return; tA+=at; tF+=fal;
+      ents.sort((a,b)=>a-b); const med=ents.length?ents[Math.floor(ents.length/2)]:null;
+      const prevSem=c.entradaPonto!=null?c.entradaPonto:entradaLoja(loja,'semana',c.turno);
+      let tip=med!=null?hm(med):'—';
+      if(c.entradaPonto!=null) tip+=` <span class="muted">(próprio: ${hm(c.entradaPonto)})</span> <button class="btn" data-act="freqPessoaLimpa" data-c="${c.id}" style="min-height:28px;padding:2px 8px">Voltar ao horário do turno</button>`;
+      else if(med!=null&&ents.length>=5&&Math.abs(med-prevSem)>30) tip+=` <button class="btn" data-act="freqPessoa" data-c="${c.id}" data-m="${med}" style="min-height:28px;padding:2px 8px">Usar ${hm(med)} como entrada dela(e)</button>`;
+      linhas+=`<tr><td>${esc(c.nome)}</td><td>${esc(c.funcao)} · turno ${c.turno}</td><td class="num">${esc_}</td><td class="num">${at?`<b style="color:#b42318">${at}</b>`:'0'}</td><td class="num">${minAt?hm(minAt):'—'}</td><td class="num">${semc?'<span class="muted">sem cadastro</span>':fal?`<b style="color:#b42318">${fal}</b>`:'0'}</td><td>${tip}</td></tr>`; });
+    if(!linhas) continue;
+    h+=`<h3 style="margin-bottom:6px">${esc(loja.nome)} <span class="muted" style="font-weight:400;font-size:14px">· ${tA} atraso(s), ${tF} dia(s) sem batida</span></h3>
+    <div class="tbl-wrap" style="margin-bottom:16px"><table class="list"><thead><tr><th>Colaborador</th><th>Função</th><th class="num">Dias escalados</th><th class="num">Atrasos</th><th class="num">Tempo de atraso</th><th class="num">Sem batida</th><th>Entrada típica (seg-sáb)</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+  }
+  return h+secaoHorariosFreq()+'</section>';
+}
 function viewRegras(){
   const [y,m]=state.mes.split('-').map(Number);
   return `<section class="sec"><h2>Regras usadas para gerar a escala</h2><ul class="rules">
@@ -1686,6 +1805,9 @@ document.addEventListener('click',e=>{
   if(a==='delfer'){ state.feriados=state.feriados.filter(f=>f.data!==el.dataset.f); delete state.feriadoEquipe[el.dataset.f]; markDirty(); return; }
   if(a==='addfer'){ const v=$('#novofer').value; if(!v||state.feriados.some(f=>f.data===v)) return; if(!confirmaFeriadoEmMesGerado(v)) return;
     const nome=($('#novofernome').value||'').trim().slice(0,80); const f={data:v,fechado:$('#novofertipo').value==='fechada'}; if(nome) f.nome=nome; state.feriados.push(f); markDirty(); return; }
+  if(a==='freqAtualizar'){ ui.freq={}; render(); return; }
+  if(a==='freqPessoa'){ const c=state.colabs.find(c=>c.id===el.dataset.c); if(c){ c.entradaPonto=+el.dataset.m; save(); render(); } return; }
+  if(a==='freqPessoaLimpa'){ const c=state.colabs.find(c=>c.id===el.dataset.c); if(c){ delete c.entradaPonto; save(); render(); } return; }
   if(a==='addferGoogle'){ const v=el.dataset.f; if(!v||state.feriados.some(f=>f.data===v)) return; if(!confirmaFeriadoEmMesGerado(v)) return;
     state.feriados.push({data:v,fechado:false,nome:el.dataset.n}); markDirty(); return; }
   if(a==='ferGoogle'){ buscarFeriadosGoogle(); return; }
@@ -1721,6 +1843,9 @@ document.addEventListener('change',e=>{
   if(a==='cobPapel'){ state.lojas.find(l=>l.id===el.dataset.l).cob[el.dataset.g][+el.dataset.i].papel=el.value; markDirty(); }
   if(a==='cobJanela'){ state.lojas.find(l=>l.id===el.dataset.l).cob[el.dataset.g][+el.dataset.i].janela=el.value; markDirty(); }
   if(a==='cobMin'){ state.lojas.find(l=>l.id===el.dataset.l).cob[el.dataset.g][+el.dataset.i].min=Math.max(0,+el.value||0); markDirty(); }
+  if(a==='freqData'&&el.value){ ui.freqDia=el.value; render(); }
+  if(a==='freqLoja'){ ui.freqLoja=el.value; render(); }
+  if(a==='freqEnt'&&/^\d\d:\d\d/.test(el.value)){ const l=state.lojas.find(l=>l.id===el.dataset.l); const [hh,mm]=el.value.split(':').map(Number); l.freqEntrada=l.freqEntrada||{}; (l.freqEntrada[el.dataset.t]=l.freqEntrada[el.dataset.t]||{})[el.dataset.n]=hh*60+mm; save(); render(); }
   if(a==='moveloja'){ state.colabs.find(c=>c.id===el.dataset.c).loja=el.value; markDirty(); }
   if(a==='saldo'){ state.colabs.find(c=>c.id===el.dataset.c).saldo=parseSaldo(el.value); markDirty(); }
 });
