@@ -909,12 +909,23 @@ function gerarCore(per){
     // do revezamento) folga, e se a cobertura mínima de domingo ficar abaixo volta o mínimo de
     // gente necessário, priorizando quem foi menos chamado. Loja fechada aos domingos não entra
     // (ordDomingo vazio): lá o feriado sem equipe é um dia normal.
+    // Alternância (21/12, pedido do Stênio): o feriado fica com quem NÃO trabalhou o dia especial
+    // anterior (domingo ou feriado de equipe reduzida, inclusive do mês anterior); quem trabalhou folga.
+    // Os domingos seguem o revezamento próprio. Sem histórico do dia anterior, vale a fase do domingo.
+    const especialAnterior=iso=>{ for(let n=1;n<=40;n++){ const p=diaMenos(iso,n), inf=infoFeriado(p);
+      if(parseISO(p).getUTCDay()===0||(inf&&!inf.fechado)) return p; } return null; };
     dias.filter(d=>d.ferPendente&&d.dow!==0).forEach(d=>{
-      const k=Math.floor(epochDay(d.iso)/7);
-      ordDomingo.forEach(c=>{ if(E[c.id][d.iso].s==='T'&&k%2===fase[c.id]) E[c.id][d.iso].s='F'; });
+      const k=Math.floor(epochDay(d.iso)/7), ant=especialAnterior(d.iso);
+      ordDomingo.forEach(c=>{ if(E[c.id][d.iso].s!=='T') return;
+        const x=ant&&((E[c.id]&&E[c.id][ant])||celulaHistorica(c.id,ant));
+        // feriado anterior com equipe escolhida à mão: vale a escolha (o E dele ainda não foi aplicado aqui)
+        const folga=(ant&&temEquipeFeriado(ant)&&!(E[c.id][ant]===undefined))?!!state.feriadoEquipe[ant][c.id]:(x?(x.s!=='V'&&trabalha(x)):(k%2===fase[c.id]));
+        if(folga) E[c.id][d.iso].s='F'; });
       let trab=cs.filter(c=>trabalha(E[c.id][d.iso])).length;
       const domMin=minimoDomTotal(loja);
-      const folgados=ordDomingo.filter(c=>E[c.id][d.iso].s==='F').sort((a,b)=>revertCount[a.id]-revertCount[b.id]);
+      // pra completar o mínimo nunca chama quem trabalhou bem no dia anterior (folga obrigatória)
+      const ontem=diaAnterior(d.iso), trabOntem=c=>{ const y=(E[c.id]&&E[c.id][ontem])||celulaHistorica(c.id,ontem); return !!y&&y.s!=='V'&&trabalha(y)&&(parseISO(ontem).getUTCDay()===0||!!(infoFeriado(ontem)&&!infoFeriado(ontem).fechado)); };
+      const folgados=ordDomingo.filter(c=>E[c.id][d.iso].s==='F'&&!trabOntem(c)).sort((a,b)=>revertCount[a.id]-revertCount[b.id]);
       while(trab<domMin&&folgados.length){ const c=folgados.shift(); E[c.id][d.iso].s='T'; revertCount[c.id]++; trab++; }
     });
     // Domingo raro (25/11, Decolores): pessoa marcada como domingoRaro trabalha quase todo
