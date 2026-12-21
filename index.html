@@ -1607,7 +1607,13 @@ function viewFeriadoEquipes(){
    é separado do horário de turno da escala (não muda nenhuma escala): padrão abaixo, tirado do ponto
    real de 21/11 a 20/12/2026 (turno 2 seg-sex entra 12:00; Barra e Saara diferentes), ajustável por
    loja (loja.freqEntrada) e por pessoa (colab.entradaPonto, seg-sáb). Feriado usa o horário de domingo. */
-const FREQ_TOL=10, FREQ_CONF=70;
+const FREQ_TOL=10, FREQ_CONF=70, FREQ_AUTO_MIN=20;
+// Atualização automática (21/12): com a aba Frequência aberta, busca o ponto de novo a cada 20 min
+// (não roda com o site fechado). Não atualiza enquanto alguém está digitando um horário.
+setInterval(()=>{ if((ui.tab!=='freqDia'&&ui.tab!=='freqMes')||!ui.freqEm) return;
+  if(Date.now()-ui.freqEm<FREQ_AUTO_MIN*60000) return;
+  const a=document.activeElement; if(a&&a.tagName==='INPUT'&&main.contains(a)) return;
+  ui.freq={}; ui.freqEm=Date.now(); render(); },60000);
 const FREQ_PADRAO={
   _:{semana:{1:520,2:720},sabado:{1:520,2:660},domingo:{1:600,2:660}},
   barra:{semana:{1:600,2:820},sabado:{1:600,2:700},domingo:{1:600,2:600}},
@@ -1630,7 +1636,7 @@ function ordenaPorFuncao(cs){ const O=['gerente','vendedor','caixa','estoquista'
   return [...cs].sort((a,b)=>pr(a)-pr(b)||a.nome.localeCompare(b.nome,'pt-BR',{sensitivity:'base'})); }
 function dadosPonto(ini,fim){ const k=ini+'|'+fim; if(ui.freq[k]) return ui.freq[k];
   const x=ui.freq[k]={carregando:true};
-  chamarAcao({action:'frequencia',ini,fim}).then(r=>{ if(!r.entradas) throw new Error('o servidor ainda não tem essa função (falta publicar a atualização).'); r.cad=new Set(r.cadastrados||[]); ui.freq[k]={r}; })
+  chamarAcao({action:'frequencia',ini,fim}).then(r=>{ if(!r.entradas) throw new Error('o servidor ainda não tem essa função (falta publicar a atualização).'); r.cad=new Set(r.cadastrados||[]); ui.freq[k]={r}; ui.freqEm=Date.now(); })
     .catch(e=>{ ui.freq[k]={erro:e.message}; }).finally(()=>{ if(ui.tab==='freqDia'||ui.tab==='freqMes') render(); });
   return x; }
 function statusPonto(loja,c,iso,r){
@@ -1647,7 +1653,7 @@ function statusPonto(loja,c,iso,r){
 function cabecFreq(titulo,extra){
   return `<section class="sec" style="max-width:1000px"><h2>${titulo}</h2><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">${extra}
   <select data-act="freqLoja"><option value="">Todas as lojas</option>${state.lojas.map(l=>`<option value="${l.id}"${ui.freqLoja===l.id?' selected':''}>${esc(l.nome)}</option>`).join('')}</select>
-  <button class="btn" data-act="freqAtualizar">Atualizar</button></div>`;
+  <button class="btn" data-act="freqAtualizar">Atualizar</button>${ui.freqEm?`<span class="muted">Atualizado às ${hm(new Date(ui.freqEm).getHours()*60+new Date(ui.freqEm).getMinutes())} · atualiza sozinho a cada ${FREQ_AUTO_MIN} min enquanto esta aba estiver aberta</span>`:''}</div>`;
 }
 function avisoCarga(x){ if(x.carregando) return '<p class="muted">Buscando as batidas no Pontomais...</p>'; if(x.erro) return `<p style="color:#b42318">Não consegui buscar o ponto: ${esc(x.erro)}</p>`; return ''; }
 const ROTULO_PONTO={atraso:'Atrasou',falta:'Não bateu ponto',aguarda:'Aguardando',semcad:'Sem cadastro no Pontomais',ok:'No horário'};
